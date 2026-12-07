@@ -93,7 +93,11 @@ export function openViewer(opts) {
   img.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse' && cur()?.live) holdTimer = setTimeout(playLive, 350); });
   for (const ev of ['pointerup', 'pointercancel', 'pointermove']) img.addEventListener(ev, () => clearTimeout(holdTimer));
 
+  let pendingCaption = null; // saves a caption that was typed but not saved yet
+  const flushCaption = () => { const f = pendingCaption; pendingCaption = null; f?.(); };
+
   function show() {
+    flushCaption();
     const p = cur();
     if (!p) return close();
     resetZoom();
@@ -252,6 +256,7 @@ export function openViewer(opts) {
   async function drawInfo() {
     infoBtn.classList.toggle('active', panel === 'info');
     commentBtn.classList.toggle('on', panel === 'comments');
+    flushCaption();
     if (panel === 'comments' && !albumMode()) panel = null;
     info.classList.toggle('hidden', !panel);
     if (!panel) return;
@@ -279,13 +284,8 @@ export function openViewer(opts) {
     if (d.path) row('server', 'Stored on NAS', d.path);
 
     let desc = null;
-    if (owner) {
-      desc = h('textarea.input', { placeholder: 'Add a caption', value: d.description || '' });
-      desc.addEventListener('change', async () => {
-        try { const r = await patch(`/api/photos/${p.id}`, { description: desc.value }); d.description = r.photo.description; p.description = r.photo.description || undefined; if (cur() === p) updateCaption(); opts.onUpdate?.(p); toast('Caption saved'); } catch (e) { toastError(e); }
-      });
-      desc.addEventListener('keydown', (e) => e.stopPropagation());
-    } else if (d.description) desc = h('p', d.description);
+    if (owner) desc = captionBox(p, d);
+    else if (d.description) desc = h('p', d.description);
 
     clear(info).append(...[
       h('h3', h('span.grow', 'Info'), h('button.icon-btn', { onClick: () => infoBtn.click() }, icon('x'))),
@@ -299,10 +299,47 @@ export function openViewer(opts) {
     ].filter(Boolean));
   }
 
+  /**
+   * Caption with explicit Save / Cancel: they appear as soon as you type.
+   * Enter saves (Shift+Enter for a new line), Esc puts back the saved caption.
+   * Unsaved text is saved automatically if you move to another photo or close the viewer.
+   */
+  function captionBox(p, d) {
+    const saved = () => d.description || '';
+    const ta = h('textarea.input', { placeholder: 'Add a caption…', value: saved(), rows: 2, maxlength: 2000, 'aria-label': 'Caption' });
+    const state = h('span.cap-state.muted.small');
+    const saveB = h('button.btn.sm.primary', { onClick: () => commit() }, icon('check'), 'Save');
+    const cancelB = h('button.btn.sm', { onClick: () => revert() }, 'Cancel');
+    const actions = h('div.cap-actions.hidden', saveB, cancelB, h('span.muted.small', 'Enter to save · Esc to cancel'));
+    const changed = () => ta.value.trim() !== saved().trim();
+    const refresh = () => { actions.classList.toggle('hidden', !changed()); if (changed()) state.textContent = ''; };
+    async function commit({ quiet = false } = {}) {
+      if (!changed()) return refresh();
+      saveB.disabled = true;
+      try {
+        const r = await patch(`/api/photos/${p.id}`, { description: ta.value });
+        d.description = r.photo.description; p.description = r.photo.description || undefined;
+        if (cur() === p) updateCaption();
+        opts.onUpdate?.(p);
+        if (ta.isConnected) { ta.value = saved(); state.textContent = '✓ Saved'; setTimeout(() => { state.textContent = ''; }, 2500); }
+        if (quiet) toast('Caption saved');
+      } catch (e) { toastError(e); } finally { saveB.disabled = false; refresh(); }
+    }
+    function revert() { ta.value = saved(); refresh(); ta.blur(); }
+    ta.addEventListener('input', refresh);
+    ta.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); }
+      else if (e.key === 'Escape') { e.preventDefault(); revert(); }
+    });
+    pendingCaption = () => { if (ta.isConnected && changed()) commit({ quiet: true }); };
+    return h('div.caption-box', h('div.row', h('div.label.grow', 'Caption'), state), ta, actions);
+  }
+
   /** Tag chips (click to search, × to remove) and a box to add more. */
   function tagsBox(p, d) {
     const chips = h('div.chips');
-    const input = h('input.input.tag-input', { placeholder: 'Add a tag', list: 'wp-tag-list', maxlength: 60 });
+    const input = h('input.input.tag-input', { placeholder: 'Add a tag, then press Enter', list: 'wp-tag-list', maxlength: 60 });
     const apply = async (body) => {
       try { const r = await post('/api/tags/apply', { ids: [p.id], ...body }); d.tags = r.tags || []; draw(); } catch (e) { toastError(e); }
     };
@@ -409,6 +446,7 @@ export function openViewer(opts) {
   }
 
   async function edit() {
+    flushCaption();
     const p = cur();
     try {
       const d = await loadDetails(p);
@@ -426,6 +464,10 @@ export function openViewer(opts) {
     popover(moreBtn, [
       owner && !isVideo(p) && { icon: 'wand', label: 'Auto-enhance', onClick: autoEnhance },
       owner && !isVideo(p) && { icon: 'rotcw', label: 'Rotate', onClick: rotate },
+      owner && !isVideo(p) && p.edited && { icon: 'restore', label: 'Revert to original', onClick: async () => {
+        if (!(await confirmDialog({ title: 'Revert to the original?', message: 'This removes all edits (crop, rotation, colour and filters) from this photo. The original file was never changed.', confirmLabel: 'Revert to original' }))) return;
+        try { const r = await put(`/api/photos/${p.id}/edits`, { edits: {} }); applyUpdate(r.photo); toast('Reverted to the original'); } catch (e) { toastError(e); }
+      } },
       owner && mode !== 'locked' && { icon: 'lock', label: 'Move to locked folder', onClick: () => moveLocked(true) },
       owner && mode === 'locked' && { icon: 'unlock', label: 'Move out of locked folder', onClick: () => moveLocked(false) },
       owner && mode !== 'locked' && { icon: 'archive', label: p.archived ? 'Unarchive' : 'Archive', onClick: async () => {
@@ -525,6 +567,7 @@ export function openViewer(opts) {
   document.addEventListener('keydown', onKey);
 
   function close() {
+    flushCaption();
     stopVideo();
     stopLive();
     if (slideshow) clearInterval(slideshow);

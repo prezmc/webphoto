@@ -1,6 +1,6 @@
 // Non-destructive photo editor: crop/rotate/flip, adjustments and filters.
 // Preview uses the same colour math as the server (edits-math.js).
-import { h, icon, toast, toastError, confirmDialog } from '../ui.js';
+import { h, icon, toast, toastError, confirmDialog, popover } from '../ui.js';
 import { put, get } from '../api.js';
 import { normalizeEdits, colorOps, svgMatrixValues, FILTERS, DEFAULT_EDITS } from '../edits-math.js';
 
@@ -40,16 +40,65 @@ export function openEditor(photo, { onSaved, onClose }) {
   const cropBox = h('div.crop-box.hidden', ['nw', 'ne', 'sw', 'se'].map((d) => h(`div.handle.${d}`, { 'data-h': d })));
   const wrap = h('div.canvas-wrap', canvas, cropBox);
   const panel = h('div.panel');
-  const saveBtn = h('button.btn.primary', { onClick: () => save() }, 'Save');
+  const isDefault = (x) => JSON.stringify(normalizeEdits(x)) === JSON.stringify(normalizeEdits(DEFAULT_EDITS));
+  const hadEdits = !isDefault(initial);
+
+  // Undo/redo: snapshots of the edit state, taken when a change is finished.
+  const history = [structuredClone(e)];
+  let at = 0;
+  function commit() {
+    const snap = structuredClone(e);
+    if (JSON.stringify(snap) === JSON.stringify(history[at])) return;
+    history.splice(at + 1, Infinity, snap);
+    at = history.length - 1;
+    updateBar();
+  }
+  function step(d) {
+    const n = at + d;
+    if (n < 0 || n >= history.length) return;
+    at = n;
+    e = structuredClone(history[at]);
+    redrawAll();
+  }
+
+  const saveBtn = h('button.btn.primary', { onClick: () => save(), title: 'Save (⌘/Ctrl+S)' }, icon('check'), h('span', 'Save'));
+  const cancelBtn = h('button.btn.ghost.cancel-btn', { onClick: () => cancel(), title: 'Close without saving (Esc)' }, icon('x'), h('span', 'Cancel'));
+  const undoBtn = h('button.icon-btn', { title: 'Undo (⌘/Ctrl+Z)', 'aria-label': 'Undo', onClick: () => step(-1) }, icon('undo'));
+  const redoBtn = h('button.icon-btn', { title: 'Redo (⌘/Ctrl+Shift+Z)', 'aria-label': 'Redo', onClick: () => step(1) }, icon('redo'));
+  const compareBtn = h('button.btn.compare-btn', { title: 'Hold to see the photo before your changes (or hold \\)' }, icon('eye'), h('span', 'Compare'));
+  const resetBtn = h('button.btn', { onClick: () => resetMenu(), title: 'Start over' }, icon('restore'), h('span', 'Reset'));
+  const status = h('span.edit-status');
   const root = h('div.editor',
     h('div.ebar',
-      h('button.icon-btn', { title: 'Cancel', onClick: () => cancel() }, icon('x')),
-      h('div', { style: { fontWeight: 650 } }, 'Edit photo'),
-      h('div.muted.small', { style: { marginLeft: '6px' } }, photo.filename),
+      cancelBtn,
+      h('div.etitle', h('b', 'Edit photo'), h('span.muted.small', photo.filename)),
+      status,
       h('div.spacer'),
-      h('button.btn', { onClick: () => { e = structuredClone(DEFAULT_EDITS); aspect = 'free'; redrawAll(); } }, icon('restore'), 'Reset'),
-      saveBtn),
+      undoBtn, redoBtn, compareBtn, resetBtn, saveBtn),
     wrap, panel);
+
+  function updateBar() {
+    const d = dirty();
+    saveBtn.disabled = !d;
+    undoBtn.disabled = at === 0;
+    redoBtn.disabled = at >= history.length - 1;
+    status.className = `edit-status${d ? ' unsaved' : ''}`;
+    status.textContent = d ? 'Unsaved changes' : hadEdits ? 'Saved edits · original kept' : 'No changes yet';
+  }
+
+  // Compare: show the photo as it was when the editor opened while held.
+  let comparing = null;
+  function startCompare() { if (comparing) return; comparing = e; e = structuredClone(initial); buildRot(); draw(); compareBtn.classList.add('on'); }
+  function endCompare() { if (!comparing) return; e = comparing; comparing = null; buildRot(); draw(); compareBtn.classList.remove('on'); }
+  compareBtn.addEventListener('pointerdown', (ev) => { ev.preventDefault(); startCompare(); });
+  for (const t of ['pointerup', 'pointerleave', 'pointercancel']) compareBtn.addEventListener(t, endCompare);
+
+  function resetMenu() {
+    popover(resetBtn, [
+      { icon: 'undo', label: 'Undo all changes since opening', onClick: () => { e = structuredClone(initial); aspect = 'free'; commit(); redrawAll(); } },
+      hadEdits || !isDefault(e) ? { icon: 'image', label: 'Revert to original photo (remove all edits)', onClick: () => { e = structuredClone(DEFAULT_EDITS); aspect = 'free'; commit(); redrawAll(); } } : null,
+    ].filter(Boolean));
+  }
   document.body.append(root);
   const previewMatrix = ensureFilter('wp-edit');
   canvas.style.filter = 'url(#wp-edit)';
@@ -148,15 +197,21 @@ export function openEditor(photo, { onSaved, onClose }) {
     e.crop = { x, y, w, h: hh };
     placeCropBox();
   });
-  cropBox.addEventListener('pointerup', () => { dragState = null; });
+  cropBox.addEventListener('pointerup', () => { dragState = null; commit(); });
 
   // --- panel ---
   function slider(key, label) {
     const val = h('b', String(e[key]));
-    const input = h('input', { type: 'range', min: -100, max: 100, value: e[key] });
-    input.addEventListener('input', () => { e[key] = +input.value; val.textContent = input.value; draw(); });
-    input.addEventListener('dblclick', () => { e[key] = 0; input.value = 0; val.textContent = '0'; draw(); });
-    return h('div.slider', h('div.sl', h('span', label), val), input);
+    const input = h('input', { type: 'range', min: -100, max: 100, value: e[key], 'aria-label': label });
+    const reset = h('button.slider-reset', { title: `Reset ${label.toLowerCase()}`, 'aria-label': `Reset ${label}` }, icon('restore'));
+    const sync = () => { val.textContent = String(e[key]); input.value = e[key]; reset.classList.toggle('hidden', !e[key]); };
+    const zero = () => { e[key] = 0; sync(); draw(); commit(); };
+    input.addEventListener('input', () => { e[key] = +input.value; sync(); draw(); updateBar(); });
+    input.addEventListener('change', () => commit());
+    input.addEventListener('dblclick', zero);
+    reset.addEventListener('click', zero);
+    sync();
+    return h('div.slider', h('div.sl', h('span', label), h('span.sl-val', reset, val)), input);
   }
 
   function filterThumb(name) {
@@ -179,53 +234,68 @@ export function openEditor(photo, { onSaved, onClose }) {
         try {
           const { adjustments: a } = await get(`/api/photos/${photo.id}/enhance`);
           Object.assign(e, { brightness: a.brightness, contrast: a.contrast, saturation: a.saturation, warmth: a.warmth });
-          drawPanel(); draw();
+          drawPanel(); draw(); commit();
           toast(a.brightness || a.contrast || a.saturation || a.warmth ? 'Auto-enhance applied — fine-tune below' : 'This photo already looks good');
         } catch (err) { toastError(err); autoBtn.disabled = false; }
       } }, icon('wand'), 'Auto-enhance');
       content = h('div', autoBtn, h('span.label', 'Light & colour'),
         slider('brightness', 'Brightness'), slider('contrast', 'Contrast'), slider('saturation', 'Saturation'), slider('warmth', 'Warmth'),
-        h('p.muted.small', 'Double-click a slider to reset it.'));
+        h('p.muted.small', 'Your original file is never changed — edits are applied on top and can be removed any time.'));
     } else if (tab === 'filters') {
       content = h('div.filters', Object.entries(FILTERS).map(([k, f]) =>
-        h('button', { class: e.filter === k ? 'on' : '', onClick: () => { e.filter = k; drawPanel(); draw(); } }, filterThumb(k), f.label)));
+        h('button', { class: e.filter === k ? 'on' : '', onClick: () => { e.filter = k; drawPanel(); draw(); commit(); } }, filterThumb(k), f.label)));
     } else {
       content = h('div',
         h('span.label', 'Rotate & flip'),
         h('div.tool-row',
-          h('button.btn.sm', { onClick: () => { e.rotate = (e.rotate + 270) % 360; e.crop = null; buildRot(); applyAspect(); draw(); } }, icon('rotccw'), 'Left'),
-          h('button.btn.sm', { onClick: () => { e.rotate = (e.rotate + 90) % 360; e.crop = null; buildRot(); applyAspect(); draw(); } }, icon('rotcw'), 'Right'),
-          h('button.btn.sm', { onClick: () => { e.flipH = !e.flipH; if (e.crop) e.crop.x = 1 - e.crop.x - e.crop.w; buildRot(); draw(); } }, icon('fliph'), 'Flip H'),
-          h('button.btn.sm', { onClick: () => { e.flipV = !e.flipV; if (e.crop) e.crop.y = 1 - e.crop.y - e.crop.h; buildRot(); draw(); } }, icon('flipv'), 'Flip V')),
+          h('button.btn.sm', { onClick: () => { e.rotate = (e.rotate + 270) % 360; e.crop = null; buildRot(); applyAspect(); draw(); commit(); } }, icon('rotccw'), 'Left'),
+          h('button.btn.sm', { onClick: () => { e.rotate = (e.rotate + 90) % 360; e.crop = null; buildRot(); applyAspect(); draw(); commit(); } }, icon('rotcw'), 'Right'),
+          h('button.btn.sm', { onClick: () => { e.flipH = !e.flipH; if (e.crop) e.crop.x = 1 - e.crop.x - e.crop.w; buildRot(); draw(); commit(); } }, icon('fliph'), 'Flip H'),
+          h('button.btn.sm', { onClick: () => { e.flipV = !e.flipV; if (e.crop) e.crop.y = 1 - e.crop.y - e.crop.h; buildRot(); draw(); commit(); } }, icon('flipv'), 'Flip V')),
         h('span.label', 'Aspect ratio'),
-        h('div.tool-row', ASPECTS.map(([k, label]) => h('button.btn.sm', { class: aspect === k ? 'on' : '', onClick: () => { aspect = k; if (k === 'free') e.crop = e.crop || null; else applyAspect(); drawPanel(); draw(); } }, label))),
-        h('div.tool-row', h('button.btn.sm', { onClick: () => { e.crop = null; aspect = 'free'; drawPanel(); draw(); } }, icon('x'), 'Clear crop')));
+        h('div.tool-row', ASPECTS.map(([k, label]) => h('button.btn.sm', { class: aspect === k ? 'on' : '', onClick: () => { aspect = k; if (k === 'free') e.crop = e.crop || null; else applyAspect(); drawPanel(); draw(); commit(); } }, label))),
+        h('div.tool-row', h('button.btn.sm', { onClick: () => { e.crop = null; aspect = 'free'; drawPanel(); draw(); commit(); } }, icon('x'), 'Clear crop')),
+        h('p.muted.small', 'Drag the corners to crop. The crop is applied when you switch tabs or save.'));
     }
     panel.replaceChildren(tabs, content);
   }
 
-  function redrawAll() { buildRot(); drawPanel(); draw(); }
+  function redrawAll() { buildRot(); drawPanel(); draw(); updateBar(); }
 
   async function save() {
+    endCompare();
+    if (!dirty()) return;
     saveBtn.disabled = true;
+    saveBtn.lastChild.textContent = 'Saving…';
     try {
       const r = await put(`/api/photos/${photo.id}/edits`, { edits: normalizeEdits(e) });
       toast('Saved — your original is untouched');
       onSaved?.(r.photo);
       close();
-    } catch (err) { toastError(err); saveBtn.disabled = false; }
+    } catch (err) { toastError(err); saveBtn.lastChild.textContent = 'Save'; updateBar(); }
   }
   async function cancel() {
-    if (dirty() && !(await confirmDialog({ title: 'Discard changes?', message: 'Your edits have not been saved.', confirmLabel: 'Discard', danger: true }))) return;
+    if (dirty() && !(await confirmDialog({ title: 'Discard your changes?', message: 'You have edits that haven’t been saved. Closing now throws them away.', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', danger: true }))) return;
     close();
   }
   function onKey(ev) {
-    if (document.querySelector('.overlay')) return;
+    if (document.querySelector('.overlay, .popover')) return;
+    const mod = ev.metaKey || ev.ctrlKey;
     if (ev.key === 'Escape') { ev.stopPropagation(); cancel(); }
+    else if (mod && ev.key.toLowerCase() === 's') { ev.preventDefault(); ev.stopPropagation(); save(); }
+    else if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); ev.stopPropagation(); step(ev.shiftKey ? 1 : -1); }
+    else if (mod && ev.key.toLowerCase() === 'y') { ev.preventDefault(); ev.stopPropagation(); step(1); }
+    else if (ev.key === '\\' && !ev.repeat) { ev.preventDefault(); startCompare(); }
   }
+  function onKeyUp(ev) { if (ev.key === '\\') endCompare(); }
+  const beforeUnload = (ev) => { if (dirty()) { ev.preventDefault(); ev.returnValue = ''; } };
+  window.addEventListener('beforeunload', beforeUnload);
+  document.addEventListener('keyup', onKeyUp, true);
   const ro = new ResizeObserver(() => draw());
   function close() {
     document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('keyup', onKeyUp, true);
+    window.removeEventListener('beforeunload', beforeUnload);
     ro.disconnect();
     root.remove();
     onClose?.();
