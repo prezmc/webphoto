@@ -133,3 +133,66 @@ function webphoto_gallery_update_force_check() {
 		delete_site_transient( 'webphoto_gallery_release' );
 	}
 }
+
+/*
+ * "Check for updates" link on the Plugins page, so nobody has to wait for WordPress's twice-a-day check.
+ */
+add_filter( 'plugin_row_meta', 'webphoto_gallery_check_link', 10, 2 );
+add_action( 'admin_post_webphoto_gallery_check_updates', 'webphoto_gallery_check_updates' );
+add_action( 'admin_notices', 'webphoto_gallery_check_notice' );
+
+/** Adds the link under the plugin's description. */
+function webphoto_gallery_check_link( $links, $file ) {
+	if ( plugin_basename( WEBPHOTO_GALLERY_FILE ) === $file && current_user_can( 'update_plugins' ) ) {
+		$url     = wp_nonce_url( admin_url( 'admin-post.php?action=webphoto_gallery_check_updates' ), 'webphoto_gallery_check_updates' );
+		$links[] = '<a href="' . esc_url( $url ) . '">' . esc_html__( 'Check for updates', 'webphoto-gallery' ) . '</a>';
+	}
+	return $links;
+}
+
+/** Forgets cached answers, asks again right now, and goes back to the Plugins page. */
+function webphoto_gallery_check_updates() {
+	if ( ! current_user_can( 'update_plugins' ) ) {
+		wp_die( esc_html__( 'Sorry, you are not allowed to update plugins.', 'webphoto-gallery' ), 403 );
+	}
+	check_admin_referer( 'webphoto_gallery_check_updates' );
+	delete_site_transient( 'webphoto_gallery_release' );
+	delete_site_transient( 'update_plugins' );
+	wp_update_plugins();
+
+	$info   = get_site_transient( 'webphoto_gallery_release' );
+	$latest = is_array( $info ) && ! empty( $info['info']['version'] ) ? (string) $info['info']['version'] : '';
+	if ( '' === $latest ) {
+		$result = 'failed';
+	} elseif ( version_compare( $latest, WEBPHOTO_GALLERY_VERSION, '>' ) ) {
+		$result = 'available';
+	} else {
+		$result = 'current';
+	}
+	wp_safe_redirect( add_query_arg( 'webphoto-update-check', $result, admin_url( 'plugins.php' ) ) );
+	exit;
+}
+
+/** The result of "Check for updates", shown once on the Plugins page. */
+function webphoto_gallery_check_notice() {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks which fixed message to show.
+	$result = isset( $_GET['webphoto-update-check'] ) ? sanitize_key( wp_unslash( $_GET['webphoto-update-check'] ) ) : '';
+	if ( '' === $result || ! current_user_can( 'update_plugins' ) ) {
+		return;
+	}
+	$info   = get_site_transient( 'webphoto_gallery_release' );
+	$latest = is_array( $info ) && ! empty( $info['info']['version'] ) ? (string) $info['info']['version'] : '';
+	if ( 'available' === $result && '' !== $latest ) {
+		/* translators: %s: version number */
+		$text  = sprintf( __( 'WebPhoto Gallery %s is available. Click "update now" below.', 'webphoto-gallery' ), $latest );
+		$class = 'notice-warning';
+	} elseif ( 'current' === $result ) {
+		/* translators: %s: version number */
+		$text  = sprintf( __( 'WebPhoto Gallery is up to date (version %s).', 'webphoto-gallery' ), WEBPHOTO_GALLERY_VERSION );
+		$class = 'notice-success';
+	} else {
+		$text  = __( 'Couldn\'t reach GitHub to check for WebPhoto Gallery updates. Please try again in a few minutes.', 'webphoto-gallery' );
+		$class = 'notice-error';
+	}
+	printf( '<div class="notice %1$s is-dismissible"><p>%2$s</p></div>', esc_attr( $class ), esc_html( $text ) );
+}

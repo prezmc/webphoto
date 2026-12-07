@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.1
+Stable tag: 1.2.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -67,7 +67,7 @@ Click **Add WebPhoto** next to Add Media. The same picker opens and the gallery 
 
 = Updates =
 
-From version 1.2.0 on, updates appear in WordPress like any other plugin's: you'll see "There is a new version of WebPhoto Gallery available" on the Plugins screen and under Dashboard → Updates, with an **Update now** button. You can also click **Enable auto-updates** on the Plugins screen to have WordPress install them for you. The plugin checks this project's GitHub release a few times a day and sends nothing about your site.
+From version 1.2.0 on, updates appear in WordPress like any other plugin's: you'll see "There is a new version of WebPhoto Gallery available" on the Plugins screen and under Dashboard → Updates, with an **Update now** button. You can also click **Enable auto-updates** on the Plugins screen to have WordPress install them for you. The plugin checks this project's GitHub release a few times a day and sends nothing about your site. To check right away, click **Check for updates** under the plugin's name on the Plugins screen (version 1.2.2 and later), or **Check again** under Dashboard → Updates.
 
 If you have version 1.1.1 or earlier, update once by hand: download the zip again, upload it the same way, and click **Replace current with uploaded**.
 
@@ -88,6 +88,9 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.2.2 =
+* New "Check for updates" link on the Plugins page: checks for a new version right away instead of waiting for WordPress's twice-a-day check.
 
 = 1.2.1 =
 * Classic editor: galleries show as a live preview instead of shortcode text; the pencil reopens the picker.
