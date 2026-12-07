@@ -234,21 +234,52 @@ function webphoto_gallery_rest_check( WP_REST_Request $req ) {
 			$u    = $me['body']['user'];
 			$name = ! empty( $u['displayName'] ) ? $u['displayName'] : ( ! empty( $u['display_name'] ) ? $u['display_name'] : ( isset( $u['username'] ) ? $u['username'] : '' ) );
 			$list = webphoto_gallery_http( $fetch . '/api/albums', $key );
-			$n    = 0;
+			if ( $list['error'] ) {
+				$out['account'] = array(
+					'ok'      => false,
+					/* translators: 1: WebPhoto user name, 2: error message */
+					'message' => sprintf( __( 'Signed in as %1$s, but WebPhoto wouldn’t list your albums: %2$s', 'webphoto-gallery' ), $name, $list['error'] ),
+				);
+				return $out;
+			}
+			$now  = time() * 1000;
+			$c    = array( 'public' => 0, 'link' => 0, 'private' => 0, 'locked' => 0 );
 			foreach ( (array) ( isset( $list['body']['albums'] ) ? $list['body']['albums'] : array() ) as $a ) {
-				if ( isset( $a['visibility'] ) && 'link' === $a['visibility'] && ! empty( $a['shareToken'] ) ) {
-					$n++;
+				$vis = isset( $a['visibility'] ) ? $a['visibility'] : 'private';
+				if ( 'private' === $vis || ( ! empty( $a['expiresAt'] ) && $a['expiresAt'] < $now ) ) {
+					$c['private']++;
+				} elseif ( ! empty( $a['hasPassword'] ) ) {
+					$c['locked']++;
+				} elseif ( 'link' === $vis ) {
+					$c['link']++;
+				} else {
+					$c['public']++;
 				}
 			}
-			$out['account'] = array(
-				'ok'      => true,
-				'message' => sprintf(
-					/* translators: 1: WebPhoto user name, 2: number of albums */
-					_n( 'Connected as %1$s. %2$d album shared by link will show in the picker.', 'Connected as %1$s. %2$d albums shared by link will show in the picker.', $n, 'webphoto-gallery' ),
-					$name,
-					$n
-				),
+			$total = array_sum( $c );
+			$parts = array(
+				/* translators: %d: number of albums */
+				sprintf( _n( '%d public gallery', '%d public galleries', $c['public'], 'webphoto-gallery' ), $c['public'] ),
+				/* translators: %d: number of albums */
+				sprintf( _n( '%d shared by link', '%d shared by link', $c['link'], 'webphoto-gallery' ), $c['link'] ),
 			);
+			if ( $c['locked'] ) {
+				/* translators: %d: number of albums */
+				$parts[] = sprintf( _n( '%d with a password (can’t be shown)', '%d with a password (can’t be shown)', $c['locked'], 'webphoto-gallery' ), $c['locked'] );
+			}
+			/* translators: %d: number of albums */
+			$parts[] = sprintf( _n( '%d private', '%d private', $c['private'], 'webphoto-gallery' ), $c['private'] );
+			$message = sprintf(
+				/* translators: 1: WebPhoto user name, 2: number of albums, 3: list like "3 public galleries, 0 shared by link, 11 private" */
+				_n( 'Connected as %1$s. You have %2$d album: %3$s.', 'Connected as %1$s. You have %2$d albums: %3$s.', $total, 'webphoto-gallery' ),
+				$name,
+				$total,
+				implode( ', ', $parts )
+			);
+			if ( 0 === $c['link'] ) {
+				$message .= ' ' . __( 'The picker shows public galleries and albums shared by link. To offer an album here without listing it publicly, open it in WebPhoto, choose Share, and pick “Anyone with the link”. Private albums never appear.', 'webphoto-gallery' );
+			}
+			$out['account'] = array( 'ok' => true, 'message' => $message );
 		}
 	}
 	return $out;

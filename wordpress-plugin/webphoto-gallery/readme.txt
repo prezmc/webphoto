@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -83,6 +83,9 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.1.1 =
+* The account check on the settings page now says how many of your albums are public, shared by link, password protected and private, and how to offer an album in the picker.
 
 = 1.1.0 =
 * Visual picker: choose albums from their covers, search, and pick individual photos in any order (drag to reorder).
