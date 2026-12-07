@@ -361,9 +361,14 @@ Notes:
 1. At [takeout.google.com](https://takeout.google.com), deselect everything, select
    **Google Photos**, and export as **.zip** in **50 GB** parts. Google emails you
    when it's ready (hours to a day).
-2. Copy the zip files, as they are, into a folder on the share, e.g.
-   `Imports/Takeout`. Extracted folders work too.
-3. In **Admin → Import → Import from Google Photos**, enter that folder and start.
+2. Open **Admin → Import → Import from Google Photos** and choose where the export is:
+   * **On this computer:** pick the zip files (select all the parts at once) or the
+     extracted Takeout folder. Your browser reads the export and uploads one photo at
+     a time; nothing has to be unzipped or copied to the NAS first. Keep the tab open
+     while it runs. If it stops, pick the same export again and it carries on.
+   * **On the NAS:** copy the zip files, as they are, into a folder on the share
+     (e.g. `Imports/Takeout`) and enter that folder. Best for very large libraries:
+     the server does the work and no browser has to stay open.
 
 What happens:
 
@@ -375,8 +380,8 @@ What happens:
   details are never overwritten. Items in Google's trash are skipped.
 * **Albums:** Google albums are recreated with their titles and descriptions. An
   album that already exists with the same name is reused.
-* **Edits and Live Photos:** Google's `-edited` copies and the video half of Live
-  Photos are skipped unless you switch them on.
+* **Edits and Live Photos:** Google's `-edited` copies are skipped unless you switch
+  them on. Live Photo clips are kept and paired with their photos (switch off to skip).
 * **Safe to repeat:** the import can be stopped and run again. Files imported
   before are skipped, and photos you've since deleted are not brought back.
 

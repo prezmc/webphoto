@@ -8,7 +8,10 @@ import { noApiKeys, requireAdmin, hashPassword, validatePassword, validateUserna
 import { storageHealth, checkStorage, diskUsage } from '../storage.js';
 import { cacheStats, clearCache } from '../cache.js';
 import { prewarmStats, restartPrewarm } from '../prewarm.js';
-import { startTakeout, takeoutStatus, cancelTakeout } from '../takeout.js';
+import { startTakeout, takeoutStatus, cancelTakeout, importItem, takeoutSeen } from '../takeout.js';
+import multer from 'multer';
+import path from 'node:path';
+import { requireWritable } from '../storage.js';
 import { startScan, scanStatus, runWatchFolder } from '../scanner.js';
 import { facesStatus, rescanFaces, regroupFaces } from '../faces.js';
 import { videoCacheStats } from '../video.js';
@@ -200,6 +203,48 @@ r.post('/takeout', (req, res) => {
   }
 });
 r.post('/takeout/cancel', (req, res) => { cancelTakeout(); audit(req, 'takeout_cancelled'); res.json({ ok: true }); });
+
+// ---- Google Photos import from an export picked in the browser ----
+// The browser reads the export (folder or zips), works out the plan with the same rules
+// (public/js/takeout-plan.js) and sends one file at a time. Sources are remembered, so
+// picking the same export again resumes where it stopped.
+const takeoutUpload = multer({ dest: path.join(config.cacheDir, 'tmp'), limits: { fileSize: config.maxUploadBytes, files: 1, fields: 5, fieldSize: 64 * 1024 } });
+const uploadSource = (s) => `upload:${String(s || '').slice(0, 1000)}`;
+function takeoutOwner(id, req) {
+  const owner = db.prepare('SELECT id, username FROM users WHERE id = ?').get(+id || req.user.id);
+  if (!owner) throw httpError(400, 'Unknown owner');
+  return owner;
+}
+r.post('/takeout/check', (req, res) => {
+  const owner = takeoutOwner(req.body?.ownerId, req);
+  const sources = Array.isArray(req.body?.sources) ? req.body.sources.slice(0, 5000) : [];
+  res.json({ done: sources.filter((s) => typeof s === 'string' && takeoutSeen(owner.id, uploadSource(s))) });
+});
+const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
+const str = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
+r.post('/takeout/item', requireWritable, takeoutUpload.single('file'), async (req, res) => {
+  try {
+    let m;
+    try { m = JSON.parse(req.body?.meta || ''); } catch { throw httpError(400, 'Missing details for this file'); }
+    const owner = takeoutOwner(m.ownerId, req);
+    const name = path.basename(String(m.name || req.file?.originalname || 'photo')).slice(0, 200);
+    const sc = m.sidecar && typeof m.sidecar === 'object' ? m.sidecar : null;
+    const sidecar = sc && {
+      title: str(sc.title, 300) || name, takenAt: num(sc.takenAt), lat: num(sc.lat), lng: num(sc.lng),
+      description: str(sc.description, 2000), favorite: sc.favorite === true, archived: sc.archived === true, trashed: false,
+    };
+    const album = m.album && str(m.album.title, 120) ? { title: str(m.album.title, 120), description: str(m.album.description, 2000) } : null;
+    if (!m.source) throw httpError(400, 'Missing source');
+    const r2 = await importItem({
+      owner, source: uploadSource(m.source), sameAs: m.sameAs ? uploadSource(m.sameAs) : null,
+      name, size: req.file?.size, sidecar, album, tzOffset: num(m.tzOffset) || 0,
+      getFile: async () => req.file?.path || null,
+    });
+    res.json(r2);
+  } finally {
+    if (req.file) fsp.unlink(req.file.path).catch(() => {});
+  }
+});
 
 // ---- Security: two-step policy and blocked sign-in attempts ----
 const AUTH_ACTIONS = ['login_failed', 'login_failed_2fa', 'login_failed_passkey', 'auth_blocked', 'reauth_failed', 'dav_auth_failed',

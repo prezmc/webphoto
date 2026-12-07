@@ -1,5 +1,6 @@
 import { h, icon, toast, toastError, openModal, confirmDialog, bytes, relTime, realDate, plural, switchEl } from '../ui.js';
 import { get, post, patch, put, del } from '../api.js';
+import { computerImport } from '../components/takeout-upload.js';
 
 export async function adminView(ctx) {
   let tab = new URLSearchParams(location.search).get('tab') || (location.hash === '#watch' ? 'library' : 'overview');
@@ -209,18 +210,16 @@ export async function adminView(ctx) {
     };
     drawJob(job);
     if (job?.running) poll();
-    return h('section.card.stack',
-      h('div.row', icon('download'), h('h3.grow', 'Import from Google Photos')),
-      h('p.muted', { style: { margin: 0 } },
-        'Export your library at ', h('a', { href: 'https://takeout.google.com', target: '_blank', rel: 'noopener noreferrer' }, 'takeout.google.com'),
-        ' (choose only Google Photos, .zip, 50 GB parts), copy the zip files into a folder on the share, and import that folder. ',
-        'Zips are read directly; extracted folders work too. Photos are copied into the library once each, Google’s dates, locations, descriptions and favourites fill in what the files lack, and your Google albums are recreated. ',
-        'Safe to stop and run again.'),
-      h('div.grid-2', h('div.field', h('label', 'Folder with the Takeout files'), pathIn), h('div.field', h('label', 'Add to library of'), owner)),
-      h('div.row', h('div.grow', h('b', 'Also import edited copies'), h('div.muted.small', 'Google’s “-edited” versions, as separate photos. Originals are always imported.')),
-        switchEl(false, (v) => { opts.includeEdited = v; })),
-      h('div.row', h('div.grow', h('b', 'Keep Live Photo motion'), h('div.muted.small', 'The short clip of each Live Photo, played when you open the photo.')),
-        switchEl(true, (v) => { opts.includeLiveVideos = v; })),
+    // Where the export is: picked from this computer (uploaded file by file), or already on the NAS.
+    let where = job?.running ? 'nas' : 'computer';
+    const optionSwitches = [];
+    const fromComputer = computerImport({
+      getOptions: () => ({ ownerId: +owner.value, ...opts }),
+      setBusy: (busy) => { for (const el of [owner, ...seg.children, ...optionSwitches]) el.disabled = busy; },
+    });
+    const nasPanel = h('div.stack',
+      h('p.muted', { style: { margin: 0 } }, 'Copy the Takeout zip files (or the extracted folders) into a folder on the share, then import that folder. Zips are read directly, nothing to unzip. Best for very large libraries: no browser needs to stay open.'),
+      h('div.field', h('label', 'Folder with the Takeout files'), pathIn),
       h('div', h('button.btn.primary', { onClick: async () => {
         try {
           const r = await post('/api/admin/takeout', { path: pathIn.value.trim(), ownerId: +owner.value, ...opts, tzOffset: new Date().getTimezoneOffset() });
@@ -228,6 +227,25 @@ export async function adminView(ctx) {
         } catch (e) { toastError(e); }
       } }, icon('download'), 'Start import')),
       status);
+    const panels = h('div');
+    const seg = h('div.seg', [['computer', 'On this computer'], ['nas', 'On the NAS']].map(([k, l]) =>
+      h('button', { class: where === k ? 'on' : '', onClick: (e) => { where = k; for (const b of seg.children) b.classList.toggle('on', b === e.currentTarget); drawPanels(); } }, l)));
+    const drawPanels = () => panels.replaceChildren(where === 'computer' ? fromComputer.el : nasPanel);
+    drawPanels();
+    const sw = (checked, key) => { const el = switchEl(checked, (v) => { opts[key] = v; fromComputer.refresh(); }); optionSwitches.push(...el.querySelectorAll?.('input') || []); return el; };
+    return h('section.card.stack',
+      h('div.row', icon('download'), h('h3.grow', 'Import from Google Photos')),
+      h('p.muted', { style: { margin: 0 } },
+        'Export your library at ', h('a', { href: 'https://takeout.google.com', target: '_blank', rel: 'noopener noreferrer' }, 'takeout.google.com'),
+        ' (choose only Google Photos, .zip). Photos are added once each, Google’s dates, locations, captions and favourites fill in what the files lack, and your Google albums are recreated. Safe to stop and run again.'),
+      h('div.grid-2',
+        h('div.field', h('label', 'Where is your export?'), seg),
+        h('div.field', h('label', 'Add to library of'), owner)),
+      h('div.row', h('div.grow', h('b', 'Also import edited copies'), h('div.muted.small', 'Google’s “-edited” versions, as separate photos. Originals are always imported.')),
+        sw(false, 'includeEdited')),
+      h('div.row', h('div.grow', h('b', 'Keep Live Photo motion'), h('div.muted.small', 'The short clip of each Live Photo, played when you open the photo.')),
+        sw(true, 'includeLiveVideos')),
+      panels);
   }
 
   async function watchCard(users) {

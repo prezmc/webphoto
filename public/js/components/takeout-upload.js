@@ -1,0 +1,272 @@
+// Google Takeout import from this computer: pick the extracted folder(s) or the .zip
+// files, the browser reads Google's sidecars, plans the import with the same rules as
+// the server (takeout-plan.js) and uploads one photo at a time. Re-picking the same
+// export resumes: files already imported are skipped.
+import { h, icon, toast, toastError, plural, bytes } from '../ui.js';
+import { post } from '../api.js';
+import { openZip } from '../zip-reader.js';
+import { ALL_EXT, extname, dirname, basename, lower, parseSidecar, isAlbumMeta, planImport } from '../takeout-plan.js';
+
+const CONCURRENCY = 3;
+const n = (x) => (x || 0).toLocaleString();
+
+/** "My Backup/Takeout 3/Google Photos/Trip" → "Takeout/Google Photos/Trip", so parts merge. */
+function normaliseDir(dir) {
+  const parts = dir.split('/');
+  const i = parts.findIndex((p) => /^takeout(\s*[-_ ]?\(?\d+\)?)?$/i.test(p));
+  return (i >= 0 ? ['Takeout', ...parts.slice(i + 1)] : parts).join('/') || '.';
+}
+
+/** Read the export into folders → { sidecars, meta, media } (media items carry how to get their bytes). */
+async function readExport(picked, onProgress) {
+  const folders = new Map();
+  const folder = (d) => folders.get(d) || folders.set(d, { sidecars: [], meta: null, media: [] }).get(d);
+  const jsons = []; // { dir, name, read() }
+  let media = 0, zips = 0;
+  for (const f of picked) {
+    if (/\.zip$/i.test(f.name)) {
+      const z = await openZip(f);
+      zips++;
+      for (const e of z.entries) {
+        const dir = dirname(e.name), name = basename(e.name);
+        const ext = lower(extname(name));
+        if (ext === '.json') { if (e.size <= 1e6) jsons.push({ dir, name, read: () => z.text(e) }); }
+        else if (ALL_EXT.has(ext)) { folder(dir).media.push({ source: `${f.name}:${e.name}`, name, size: e.size, blob: () => z.blob(e) }); media++; }
+      }
+    } else {
+      const rel = f.webkitRelativePath || f.name;
+      const dir = normaliseDir(dirname(rel)), name = f.name;
+      const ext = lower(extname(name));
+      if (ext === '.json') { if (f.size <= 1e6) jsons.push({ dir, name, read: () => f.text() }); }
+      else if (ALL_EXT.has(ext)) { folder(dir).media.push({ source: rel, name, size: f.size, blob: async () => f }); media++; }
+    }
+    onProgress({ phase: 'listing', media, zips });
+  }
+  // Google's details: many small JSON files, read a few at a time.
+  let done = 0, sidecars = 0;
+  const queue = [...jsons];
+  await Promise.all(Array.from({ length: 12 }, async () => {
+    while (queue.length) {
+      const j = queue.shift();
+      try {
+        const data = JSON.parse(await j.read());
+        if (isAlbumMeta(j.name, data)) folder(j.dir).meta = data;
+        else { const sc = parseSidecar(data); if (sc) { folder(j.dir).sidecars.push({ name: j.name, data: sc }); sidecars++; } }
+      } catch {}
+      if (++done % 200 === 0) onProgress({ phase: 'details', done, total: jsons.length, media, zips });
+    }
+  }));
+  return { folders, media, zips, sidecars };
+}
+
+function sendItem(form, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/admin/takeout/item');
+    xhr.setRequestHeader('X-WebPhoto', '1');
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded);
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(Object.assign(new Error(data?.error || `Upload failed (${xhr.status})`), { status: xhr.status }));
+    };
+    xhr.onerror = () => reject(Object.assign(new Error('Network error'), { status: 0 }));
+    xhr.send(form);
+  });
+}
+
+/**
+ * The "On this computer" panel. getOptions() → { ownerId, includeEdited, includeLiveVideos }.
+ * setBusy(bool) lets the caller lock its controls while an import runs.
+ */
+export function computerImport({ getOptions, setBusy }) {
+  const folderIn = h('input', { type: 'file', webkitdirectory: '', multiple: true, class: 'hidden' });
+  const zipIn = h('input', { type: 'file', accept: '.zip,application/zip', multiple: true, class: 'hidden' });
+  const status = h('div.stack');
+  let picked = null, plan = null, state = null, stop = false, running = false;
+
+  const pickers = h('div.row', { style: { flexWrap: 'wrap', gap: '8px' } },
+    h('button.btn.primary', { onClick: () => folderIn.click() }, icon('folder'), 'Choose folder…'),
+    h('button.btn', { onClick: () => zipIn.click() }, icon('file'), 'Choose .zip files…'),
+    h('span.muted.small', 'Pick the extracted Takeout folder, or select all the zip parts at once.'));
+
+  folderIn.addEventListener('change', () => { if (folderIn.files.length) load([...folderIn.files], 'folder'); folderIn.value = ''; });
+  zipIn.addEventListener('change', () => { if (zipIn.files.length) load([...zipIn.files], 'zips'); zipIn.value = ''; });
+
+  async function load(files, kind) {
+    if (running) return;
+    picked = { files, kind };
+    plan = null;
+    status.replaceChildren(h('div.row', h('div.spinner', { style: { width: '14px', height: '14px' } }), h('span', 'Reading the export…')));
+    const line = status.querySelector('span');
+    try {
+      const r = await readExport(files, (p) => {
+        line.textContent = p.phase === 'listing' ? `Reading the export… ${n(p.media)} photos & videos found${p.zips ? ` in ${plural(p.zips, 'zip')}` : ''}`
+          : `Reading Google’s details… ${n(p.done)} of ${n(p.total)}`;
+      });
+      if (!r.media) {
+        status.replaceChildren(h('p.muted', { style: { margin: 0 } }, kind === 'zips'
+          ? 'No photos or videos in those zip files. Make sure they are the Google Photos Takeout zips.'
+          : 'No photos or videos in that folder. Pick the “Takeout” folder (or the folder holding it).'));
+        return;
+      }
+      plan = { ...r, items: planImport(r.folders, getOptions()) };
+      drawSummary();
+    } catch (e) { status.replaceChildren(h('p.muted', { style: { margin: 0 } }, `Couldn’t read the export: ${e.message}`)); }
+  }
+
+  function summaryNumbers() {
+    const items = planImport(plan.folders, getOptions()); // options may have changed since picking
+    plan.items = items;
+    const toImport = items.filter((m) => !m.skip);
+    const albums = new Set(toImport.filter((m) => m.album).map((m) => m.album.title));
+    const unique = new Set(toImport.map((m) => `${lower(m.name)}|${m.size}|${m.sidecar?.takenAt ?? ''}`));
+    const skipped = { trash: 0, edited: 0, live: 0 };
+    for (const m of items) if (m.skip) skipped[m.skip]++;
+    const size = [...new Map(toImport.map((m) => [`${lower(m.name)}|${m.size}|${m.sidecar?.takenAt ?? ''}`, m.size])).values()].reduce((a, b) => a + b, 0);
+    return { toImport, albums, unique: unique.size, skipped, size };
+  }
+
+  function drawSummary() {
+    const s = summaryNumbers();
+    const skipped = [s.skipped.edited && `${n(s.skipped.edited)} edited copies`, s.skipped.live && `${n(s.skipped.live)} Live Photo clips`, s.skipped.trash && `${n(s.skipped.trash)} in Google’s trash`].filter(Boolean).join(', ');
+    status.replaceChildren(...[
+      h('div.kv',
+        h('span.k', 'Export'), h('span', `${picked.kind === 'zips' ? plural(plan.zips, 'zip file') : 'Folder'} · ${n(plan.media)} files · ${n(plan.sidecars)} with Google details`),
+        h('span.k', 'To import'), h('span', `${n(s.unique)} photos & videos (${bytes(s.size)})${s.toImport.length > s.unique ? ` — copies in album folders are uploaded once` : ''}`),
+        h('span.k', 'Albums'), h('span', s.albums.size ? `${plural(s.albums.size, 'album')} recreated` : 'None'),
+        skipped ? h('span.k', 'Skipped') : null, skipped ? h('span', skipped) : null),
+      h('div.row', { style: { gap: '8px' } },
+        h('button.btn.primary', { onClick: () => start() }, icon('upload'), 'Start import'),
+        h('button.btn.ghost', { onClick: () => { picked = plan = null; status.replaceChildren(); } }, 'Choose a different export')),
+      h('p.muted.small', { style: { margin: 0 } }, 'Keep this tab open while it runs. If it stops, pick the same export again: files already imported are skipped.')].filter(Boolean));
+  }
+
+  async function start() {
+    const opt = getOptions();
+    const { toImport } = summaryNumbers();
+    running = true; stop = false;
+    setBusy?.(true);
+    const wake = await navigator.wakeLock?.request('screen').catch(() => null);
+    const beforeUnload = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', beforeUnload);
+    state = { total: toImport.length, done: 0, imported: 0, duplicates: 0, already: 0, linked: 0, failed: 0, albumPhotos: 0, albumsCreated: 0, bytesDone: 0, bytesTotal: 0, errors: [], current: new Set(), startedAt: Date.now() };
+    const draw = drawProgress();
+    const timer = setInterval(draw, 500);
+    const tzOffset = new Date().getTimezoneOffset();
+    try {
+      // What earlier runs already imported.
+      const done = new Set();
+      for (let i = 0; i < toImport.length && !stop; i += 2000) {
+        const r = await post('/api/admin/takeout/check', { ownerId: opt.ownerId, sources: toImport.slice(i, i + 2000).map((m) => m.source) });
+        for (const s of r.done) done.add(s);
+      }
+      // The same photo in several folders (year + albums) is uploaded once; the rest link to it.
+      const first = new Map();
+      const work = [], linkOnly = [];
+      for (const m of toImport) {
+        const key = `${lower(m.name)}|${m.size}|${m.sidecar?.takenAt ?? ''}`;
+        if (done.has(m.source)) { if (m.album) linkOnly.push(m); else { state.already++; state.done++; } continue; }
+        if (first.has(key)) { linkOnly.push({ ...m, sameAs: first.get(key).source }); continue; }
+        first.set(key, m);
+        work.push(m);
+        state.bytesTotal += m.size;
+      }
+      const tally = (r) => {
+        if (r.status === 'imported') state.imported++;
+        else if (r.status === 'duplicate') state.duplicates++;
+        else if (r.status === 'linked') state.linked++;
+        else state.already++;
+        state.albumPhotos += r.albumAdded || 0;
+        if (r.albumCreated) state.albumsCreated++;
+      };
+      const meta = (m) => ({ ownerId: opt.ownerId, source: m.source, sameAs: m.sameAs || null, name: m.name, sidecar: m.sidecar, album: m.album, tzOffset });
+      async function upload(m) {
+        for (let attempt = 0; ; attempt++) {
+          let sent = 0; // this file's bytes counted so far (uploads run in parallel)
+          const count = (loaded) => { state.bytesDone += loaded - sent; sent = loaded; };
+          try {
+            const form = new FormData();
+            form.append('meta', JSON.stringify({ ...meta(m), sameAs: null }));
+            form.append('file', await m.blob(), m.name);
+            const r = await sendItem(form, count);
+            count(m.size);
+            return r;
+          } catch (e) {
+            count(0);
+            // Network blips and a busy server are retried; real errors are not.
+            if (attempt >= 3 || stop || (e.status && e.status < 500 && e.status !== 429)) throw e;
+            await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+          }
+        }
+      }
+      async function runPool(list, fn) {
+        const queue = [...list];
+        await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
+          while (queue.length && !stop) {
+            const m = queue.shift();
+            state.current.add(m.name);
+            try { tally(await fn(m)); } catch (e) {
+              state.failed++;
+              if (state.errors.length < 200) state.errors.push({ file: m.source, error: e.message });
+            } finally { state.current.delete(m.name); state.done++; }
+          }
+        }));
+      }
+      await runPool(work, upload);
+      // Album copies and files from earlier runs: no upload, just album membership.
+      await runPool(linkOnly, async (m) => {
+        const form = new FormData();
+        form.append('meta', JSON.stringify(meta(m)));
+        try {
+          const r = await sendItem(form);
+          return m.sameAs && r.status === 'already' ? { ...r, status: 'linked' } : r;
+        } catch (e) {
+          if (e.status === 400 && m.sameAs) return upload(m); // its first copy failed: send this one
+          throw e;
+        }
+      });
+    } catch (e) { toastError(e); } finally {
+      clearInterval(timer);
+      running = false;
+      setBusy?.(false);
+      window.removeEventListener('beforeunload', beforeUnload);
+      wake?.release?.().catch(() => {});
+      state.finished = Date.now();
+      draw();
+      if (!stop) toast(`Google Photos import finished: ${n(state.imported)} new photos`);
+    }
+  }
+
+  function drawProgress() {
+    return () => {
+      const s = state;
+      const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+      const secs = (Date.now() - s.startedAt) / 1000;
+      const rate = secs > 5 ? s.bytesDone / secs : 0;
+      const left = rate && s.bytesTotal > s.bytesDone ? (s.bytesTotal - s.bytesDone) / rate : 0;
+      const eta = left > 90 ? `about ${left > 5400 ? `${Math.round(left / 3600)} h` : `${Math.round(left / 60)} min`} left` : left ? 'almost done' : '';
+      const finished = !!s.finished;
+      status.replaceChildren(...[
+        h('div.kv',
+          h('span.k', 'Status'), h('span', finished ? (stop ? 'Stopped — pick the same export again to continue' : 'Finished') : h('span.row', h('div.spinner', { style: { width: '14px', height: '14px' } }), `Importing… ${pct}%`)),
+          h('span.k', 'Progress'), h('span', `${n(s.done)} of ${n(s.total)}${s.bytesTotal ? ` · ${bytes(s.bytesDone)} of ${bytes(s.bytesTotal)} uploaded` : ''}${!finished && eta ? ` · ${eta}` : ''}`),
+          h('span.k', 'Imported'), h('span', `${n(s.imported)} new${s.duplicates ? ` · ${n(s.duplicates)} already in the library` : ''}${s.already ? ` · ${n(s.already)} from a previous run` : ''}`),
+          h('span.k', 'Albums'), h('span', `${n(s.albumsCreated)} created · ${n(s.albumPhotos)} photos placed${s.linked ? ` (${s.linked === 1 ? '1 was a copy' : `${n(s.linked)} were copies`} of a photo already uploaded)` : ''}`),
+          h('span.k', 'Failed'), h('span', n(s.failed)),
+          !finished && s.current.size ? h('span.k', 'Uploading') : null, !finished && s.current.size ? h('span.mono.small', [...s.current].join(', ')) : null),
+        finished ? null : h('div.meter', h('div', { style: { width: `${pct}%` } })),
+        s.errors.length ? h('details', h('summary', plural(s.errors.length, 'problem')),
+          h('div.mono.small', { style: { maxHeight: '240px', overflow: 'auto' } }, s.errors.map((e) => h('div', `${e.file} — ${e.error}`)))) : null,
+        finished ? h('div', h('button.btn', { onClick: () => { picked = plan = null; status.replaceChildren(); } }, 'Done'))
+          : h('div', h('button.btn.sm', { onClick: () => { stop = true; toast('Stopping after the files in progress…'); } }, icon('x'), 'Stop'))].filter(Boolean));
+    };
+  }
+
+  return {
+    el: h('div.stack', pickers, folderIn, zipIn, status),
+    /** Options changed: refresh the summary (only before starting). */
+    refresh: () => { if (plan && !running && !state?.finished) drawSummary(); },
+  };
+}

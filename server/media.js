@@ -13,11 +13,8 @@ import sharp from 'sharp';
 import decodeHeic from 'heic-decode';
 import exifr from 'exifr';
 
-export const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.tif', '.tiff', '.avif']);
-export const HEIC_EXT = new Set(['.heic', '.heif', '.hif']);
-export const RAW_EXT = new Set(['.dng', '.cr2', '.cr3', '.crw', '.nef', '.nrw', '.arw', '.srf', '.sr2', '.raf', '.orf', '.rw2', '.pef', '.srw', '.x3f', '.3fr', '.iiq', '.erf', '.mrw', '.kdc', '.dcr', '.rwl']);
-export const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.3gp', '.3g2', '.mts', '.m2ts', '.mpg', '.mpeg', '.wmv', '.flv']);
-export const ALL_EXT = new Set([...IMAGE_EXT, ...HEIC_EXT, ...RAW_EXT, ...VIDEO_EXT]);
+export { IMAGE_EXT, HEIC_EXT, RAW_EXT, VIDEO_EXT, ALL_EXT } from '../public/js/takeout-plan.js';
+import { IMAGE_EXT, HEIC_EXT, RAW_EXT, VIDEO_EXT } from '../public/js/takeout-plan.js';
 
 const VIDEO_MIME = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
