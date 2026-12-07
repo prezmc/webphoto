@@ -12,7 +12,7 @@ services:
     container_name: webphoto
     restart: unless-stopped
     ports:
-      - "${WEBPHOTO_PORT:-8080}:8080"
+      - "${WEBPHOTO_PORT:-8181}:8080"
     env_file: .env
     environment:
       STORAGE_ROOT: /photos

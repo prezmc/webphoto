@@ -2,7 +2,7 @@
 #
 #   cp .env.example .env   # fill in NAS_* values
 #   docker compose up -d --build
-#   open http://localhost:8080 and create the admin account
+#   open http://localhost:8181 and create the admin account
 #
 # Docker mounts the NAS share as a CIFS volume (no extra container privileges).
 # The SQLite database and the render cache stay on local volumes: SQLite must
@@ -15,7 +15,7 @@ services:
     container_name: webphoto
     restart: unless-stopped
     ports:
-      - "${WEBPHOTO_PORT:-8080}:8080"
+      - "${WEBPHOTO_PORT:-8181}:8080"
     env_file: .env
     environment:
       STORAGE_ROOT: /photos

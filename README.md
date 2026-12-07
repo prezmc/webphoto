@@ -66,7 +66,7 @@ cp .env.example .env      # set NAS_HOST, NAS_SHARE, NAS_USER, NAS_PASSWORD
 docker compose up -d --build
 ```
 
-Open `http://<host>:8080` and create the administrator account.
+Open `http://<host>:8181` and create the administrator account.
 
 ### SMB/CIFS options
 
@@ -78,7 +78,7 @@ and `/cache` on normal local persistent storage. Use
 | Setting | Value |
 |---|---|
 | Image | `webphoto:latest` (built from this repo) |
-| Port | container `8080` |
+| Port | host `8181` → container `8080` |
 | NAS mount | your share → `/photos` (read-write) |
 | Volumes | `/data` and `/cache` on local persistent storage |
 | Env (if writes fail) | `PUID` / `PGID` = owner uid/gid of the mounted files |
