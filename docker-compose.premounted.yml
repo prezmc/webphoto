@@ -1,7 +1,9 @@
 # WebPhoto with the NAS share mounted by the host or container platform
 # (for example a hosting panel's built-in SMB/CIFS mount feature).
 #
-# Point the platform's mount at /photos inside the container. Keep /data and
+# First create a Docker volume for the NAS share (most Docker managers have a
+# "network share" or "CIFS volume" option), then set NAS_VOLUME to its name;
+# it is mounted at /photos. Keep /data and
 # /cache on the platform's normal persistent (local) storage — never on the NAS.
 #
 #   docker compose -f docker-compose.premounted.yml up -d --build
@@ -13,7 +15,7 @@ services:
     container_name: webphoto
     restart: unless-stopped
     ports:
-      - "${WEBPHOTO_PORT:-8181}:8080"
+      - "${WEBPHOTO_PORT:-8080}:8080"
     environment:
       STORAGE_ROOT: /photos
       CACHE_DIR: /cache
@@ -33,9 +35,8 @@ services:
       MAP_TILE_URL: "${MAP_TILE_URL:-}"
       MAP_ATTRIBUTION: "${MAP_ATTRIBUTION:-}"
     volumes:
-      # Replace with the path where the platform mounts your NAS share on the host,
-      # or delete this line if the platform attaches the mount to /photos itself.
-      - ${NAS_MOUNT_PATH:-/mnt/nas/photos}:/photos
+      # The NAS share: a Docker volume created by the platform (see below).
+      - nas-photos:/photos
       - webphoto-cache:/cache
       - webphoto-data:/data
 
@@ -55,6 +56,12 @@ services:
     # No ports published: only WebPhoto talks to it over the compose network.
 
 volumes:
+  # Your NAS share as an existing Docker volume (SMB/CIFS or NFS), not
+  # read-only, with files owned by PUID/PGID (1000:1000 by default). Compose
+  # uses it as-is and never creates or deletes it.
+  nas-photos:
+    external: true
+    name: "${NAS_VOLUME:?Set NAS_VOLUME to the name of the Docker volume holding your NAS share}"
   webphoto-cache:
   webphoto-data:
   webphoto-models:

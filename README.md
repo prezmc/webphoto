@@ -66,19 +66,21 @@ cp .env.example .env      # set NAS_HOST, NAS_SHARE, NAS_USER, NAS_PASSWORD
 docker compose up -d --build
 ```
 
-Open `http://<host>:8181` and create the administrator account.
+Open `http://<host>:8080` (or your `WEBPHOTO_PORT`) and create the administrator account.
 
 ### SMB/CIFS options
 
 **Already mounted by your platform?** (for example a hosting panel's built-in
 SMB mount): mount the share at **`/photos`** in the container and keep `/data`
 and `/cache` on normal local persistent storage. Use
-`docker-compose.premounted.yml`, or in a platform UI just set:
+`docker-compose.premounted.yml` with `NAS_VOLUME` set to the name of the Docker
+volume that holds the share (and `WEBPHOTO_PORT` for a host port other than
+8080), or in a platform UI just set:
 
 | Setting | Value |
 |---|---|
 | Image | `webphoto:latest` (built from this repo) |
-| Port | host `8181` → container `8080` |
+| Port | container `8080` (publish on any host port) |
 | NAS mount | your share → `/photos` (read-write) |
 | Volumes | `/data` and `/cache` on local persistent storage |
 | Env (if writes fail) | `PUID` / `PGID` = owner uid/gid of the mounted files |
@@ -185,7 +187,7 @@ your network.
   * The model downloads from Hugging Face into the `webphoto-models` volume.
   * For a server with no internet access, bake it into the image instead:
     `docker build --build-arg BAKE_MODEL=true -t webphoto-ml:latest ml/`
-* **On tainerhub (or any platform that runs containers separately).**
+* **On a platform that runs containers separately.**
   * Deploy `ml/` as a second container.
   * Point WebPhoto's `ML_URL` at it, for example `http://webphoto-ml:3003`.
     Both containers must share a network.
