@@ -19,3 +19,6 @@ delete_option( 'webphoto_gallery_internal' );
 delete_option( 'webphoto_gallery_api_key' );
 delete_option( 'webphoto_gallery_cache_minutes' );
 delete_site_transient( 'webphoto_gallery_release' );
+// Cached "what kind of key is this" answers.
+global $wpdb;
+$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_webphoto\\_gallery\\_kscope\\_%' OR option_name LIKE '\\_transient\\_timeout\\_webphoto\\_gallery\\_kscope\\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery

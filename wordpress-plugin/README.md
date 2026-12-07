@@ -8,7 +8,7 @@ Show your WebPhoto albums on a WordPress site. Pick an album from its cover pict
 2. In WordPress, go to **Plugins → Add New Plugin** and click **Upload Plugin** at the top.
 3. Choose the zip, click **Install Now**, then **Activate**.
 4. Go to **Settings → WebPhoto Gallery** and type the address you use to open WebPhoto (for example `https://photos.example.com`). A green tick appears when it's connected.
-5. *Optional:* to also pick albums you've shared by link, create a read-only key in WebPhoto under **Settings → API keys** and paste it into the settings page. Public galleries work without it.
+5. *Optional:* to also pick albums you've shared by link, create a **Website plugin** key in WebPhoto under **Settings → API keys** and paste it into the settings page. (That kind of key can only list albums you already share, so a hacked website can't see the rest of your library.) Public galleries work without it.
 
 **Updates:** from version 1.2.0 on, new versions show up in WordPress like any other plugin update (Plugins screen and Dashboard → Updates), with **Update now** and optional **Enable auto-updates**. To check right away, click **Check for updates** under the plugin's name (1.2.2+) or **Check again** under Dashboard → Updates. On 1.1.1 or earlier, update once by hand: download the zip again, upload it the same way, and choose **Replace current with uploaded**.
 

@@ -2,8 +2,9 @@
 /**
  * Talks to WebPhoto from the server and caches the answers in transients.
  *
- * Visitors' pages only use WebPhoto's public, no-login API. The optional account key (a
- * read-only WebPhoto API key) is used only in the editor's picker, to list albums shared by link.
+ * Visitors' pages only use WebPhoto's public, no-login API. The optional account key is used only in
+ * the editor's picker, to list albums shared by link, and only if it is a "Website plugin" key: those
+ * can list shared albums and nothing else, so a hacked WordPress site can't reach the rest of the library.
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -73,7 +74,10 @@ function webphoto_gallery_http( $url, $key = '', $method = 'GET', $timeout = 10 
 		array(
 			'method'      => $method,
 			'timeout'     => $timeout,
-			'redirection' => 2,
+			// Never follow a redirect with the account key (it could carry the key to another server).
+			'redirection' => '' !== $key ? 0 : 2,
+			// A misbehaving server can't exhaust this site's memory.
+			'limit_response_size' => 10 * MB_IN_BYTES,
 			'headers'     => $headers,
 			'user-agent'  => 'WebPhoto-Gallery-WordPress/' . WEBPHOTO_GALLERY_VERSION,
 		)
@@ -271,6 +275,13 @@ function webphoto_gallery_account_albums() {
 	if ( '' === $key || '' === webphoto_gallery_fetch_url() ) {
 		return array( 'albums' => array(), 'error' => null, 'connected' => false );
 	}
+	$scope = webphoto_gallery_key_scope( webphoto_gallery_fetch_url(), $key );
+	if ( is_wp_error( $scope ) ) {
+		return array( 'albums' => array(), 'error' => $scope->get_error_message(), 'connected' => true );
+	}
+	if ( 'sites' !== $scope ) {
+		return array( 'albums' => array(), 'error' => webphoto_gallery_wrong_key_message(), 'connected' => true );
+	}
 	$res = webphoto_gallery_http( webphoto_gallery_fetch_url() . '/api/albums', $key );
 	if ( $res['error'] ) {
 		$msg = 401 === $res['status'] ? __( 'WebPhoto didn’t accept the account key. It may have been revoked; add a new one in Settings → WebPhoto Gallery.', 'webphoto-gallery' ) : $res['error'];
@@ -291,6 +302,29 @@ function webphoto_gallery_account_albums() {
 		$albums[] = $a;
 	}
 	return array( 'albums' => $albums, 'error' => null, 'connected' => true );
+}
+
+/**
+ * What kind of WebPhoto key this is: "sites" (Website plugin), "read", "full", or "" for an unknown
+ * or invalid key. Cached for 12 hours. WP_Error when WebPhoto couldn't be asked.
+ */
+function webphoto_gallery_key_scope( $base, $key, $fresh = false ) {
+	$cache = 'webphoto_gallery_kscope_' . md5( $base . '|' . $key );
+	$hit   = $fresh ? false : get_transient( $cache );
+	if ( is_string( $hit ) ) {
+		return $hit;
+	}
+	$me = webphoto_gallery_http( $base . '/api/auth/me', $key );
+	if ( 0 === $me['status'] || $me['status'] >= 500 ) {
+		return new WP_Error( 'webphoto_unreachable', $me['error'] ? $me['error'] : __( 'WebPhoto could not be reached.', 'webphoto-gallery' ) );
+	}
+	$scope = ( 200 === $me['status'] && isset( $me['body']['apiKey']['scope'] ) && is_string( $me['body']['apiKey']['scope'] ) ) ? $me['body']['apiKey']['scope'] : '';
+	set_transient( $cache, $scope, 12 * HOUR_IN_SECONDS );
+	return $scope;
+}
+
+function webphoto_gallery_wrong_key_message() {
+	return __( 'For safety, this plugin only uses WebPhoto “Website plugin” keys, which can list your shared albums and nothing else. In WebPhoto, open Settings → API keys → New API key, choose Website plugin, and paste the new key in Settings → WebPhoto Gallery. Then revoke the old key in WebPhoto.', 'webphoto-gallery' );
 }
 
 /** URLs on the WebPhoto server, as visitors' browsers reach it. */

@@ -260,6 +260,9 @@
 			body.appendChild( el( 'p', { class: 'wpp-note', text: state.mode === 'all'
 				? t( 'allHelp', 'Shows every photo in the album, in the order chosen on the right. Photos you add to it later in WebPhoto appear on your site by themselves.' )
 				: t( 'pickHelp', 'Click photos in the order you want them shown. Click again to remove.' ) } ) );
+			if ( state.mode === 'pick' && a.shared ) {
+				body.appendChild( el( 'p', { class: 'wpp-note', text: t( 'sharedNote', 'This album is shared by link, so anyone who sees these photos on your site could open the whole album. To show only a few photos, put them in an album of their own in WebPhoto.' ) } ) );
+			}
 
 			var grid = el( 'div', { class: 'wpp-grid wpp-photos' + ( state.mode === 'pick' ? ' is-picking' : '' ) } );
 			ordered.forEach( function ( p ) {

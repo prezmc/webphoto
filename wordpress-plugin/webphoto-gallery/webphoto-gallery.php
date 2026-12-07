@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       WebPhoto Gallery
  * Description:       Show public and link-shared WebPhoto albums on your site as a photo grid with a lightbox. Shortcodes [webphoto] and [webphoto_galleries], and a block.
- * Version:           1.3.0
+ * Version:           1.4.0
  * Requires at least: 6.1
  * Requires PHP:      7.4
  * Author:            WebPhoto
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WEBPHOTO_GALLERY_VERSION', '1.3.0' );
+define( 'WEBPHOTO_GALLERY_VERSION', '1.4.0' );
 define( 'WEBPHOTO_GALLERY_FILE', __FILE__ );
 define( 'WEBPHOTO_GALLERY_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WEBPHOTO_GALLERY_URL', plugin_dir_url( __FILE__ ) );
@@ -88,6 +88,7 @@ function webphoto_gallery_picker_strings() {
 		'pastePlaceholder' => __( 'Or paste a WebPhoto album link', 'webphoto-gallery' ),
 		'pasteLabel'       => __( 'WebPhoto album link', 'webphoto-gallery' ),
 		'open'             => __( 'Open', 'webphoto-gallery' ),
+		'sharedNote'       => __( 'This album is shared by link, so anyone who sees these photos on your site could open the whole album. To show only a few photos, put them in an album of their own in WebPhoto.', 'webphoto-gallery' ),
 		'connectHint'      => __( 'To pick albums you’ve shared by link, connect your WebPhoto account in the plugin settings. It takes a minute.', 'webphoto-gallery' ),
 		'noMatch'          => __( 'No albums match.', 'webphoto-gallery' ),
 		'noShared'         => __( 'No albums are shared by link yet. In WebPhoto, open an album and choose Share.', 'webphoto-gallery' ),

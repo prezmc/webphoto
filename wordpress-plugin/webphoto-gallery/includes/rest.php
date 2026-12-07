@@ -104,6 +104,13 @@ function webphoto_gallery_rest_albums() {
 		return (int) $x['locked'] - (int) $y['locked'];
 	} );
 
+	// Albums shared by link aren't public, so contributors (who can't publish) don't get the list:
+	// they can still paste an album's link. Filter to change who may see it.
+	if ( ! current_user_can( apply_filters( 'webphoto_gallery_shared_albums_capability', 'publish_posts' ) ) ) {
+		$out['connected']    = '' !== webphoto_gallery_api_key();
+		$out['accountError'] = $out['connected'] ? __( 'Ask an editor to add albums shared by link, or paste the album’s link above.', 'webphoto-gallery' ) : null;
+		return $out;
+	}
 	$acct             = webphoto_gallery_account_albums();
 	$out['connected']    = $acct['connected'];
 	$out['accountError'] = $acct['error'];
@@ -161,6 +168,7 @@ function webphoto_gallery_rest_album( WP_REST_Request $req ) {
 		'range'  => webphoto_gallery_short_range( isset( $album['firstAt'] ) ? $album['firstAt'] : null, isset( $album['lastAt'] ) ? $album['lastAt'] : null ),
 		'url'    => webphoto_gallery_album_page_url( $token, '' !== $slug ? $slug : null ),
 		'photos' => $photos,
+		'shared' => '' === $slug,
 		'pasted' => $parsed ? $parsed['type'] : '',
 	);
 }
@@ -173,10 +181,11 @@ function webphoto_gallery_rest_check( WP_REST_Request $req ) {
 	$server   = webphoto_gallery_clean_url( (string) $req->get_param( 'server' ) );
 	$internal = webphoto_gallery_clean_url( (string) $req->get_param( 'internal' ) );
 	$key      = trim( (string) $req->get_param( 'key' ) );
-	if ( '' === $key && $req->get_param( 'useSavedKey' ) ) {
+	$fetch = '' !== $internal ? $internal : $server;
+	// The saved key is only ever sent to the saved address, never to one being typed in.
+	if ( '' === $key && $req->get_param( 'useSavedKey' ) && $fetch === webphoto_gallery_fetch_url() ) {
 		$key = webphoto_gallery_api_key();
 	}
-	$fetch = '' !== $internal ? $internal : $server;
 	$out   = array( 'server' => null, 'images' => null, 'account' => null );
 
 	if ( '' === $server ) {
@@ -237,6 +246,11 @@ function webphoto_gallery_rest_check( WP_REST_Request $req ) {
 		} else {
 			$u    = $me['body']['user'];
 			$name = ! empty( $u['displayName'] ) ? $u['displayName'] : ( ! empty( $u['display_name'] ) ? $u['display_name'] : ( isset( $u['username'] ) ? $u['username'] : '' ) );
+			$scope = isset( $me['body']['apiKey']['scope'] ) ? (string) $me['body']['apiKey']['scope'] : '';
+			if ( 'sites' !== $scope ) {
+				$out['account'] = array( 'ok' => false, 'message' => webphoto_gallery_wrong_key_message() );
+				return $out;
+			}
 			$list = webphoto_gallery_http( $fetch . '/api/albums', $key );
 			if ( $list['error'] ) {
 				$out['account'] = array(
@@ -247,11 +261,11 @@ function webphoto_gallery_rest_check( WP_REST_Request $req ) {
 				return $out;
 			}
 			$now  = time() * 1000;
-			$c    = array( 'public' => 0, 'link' => 0, 'private' => 0, 'locked' => 0 );
+			$c    = array( 'public' => 0, 'link' => 0, 'locked' => 0 );
 			foreach ( (array) ( isset( $list['body']['albums'] ) ? $list['body']['albums'] : array() ) as $a ) {
 				$vis = isset( $a['visibility'] ) ? $a['visibility'] : 'private';
 				if ( 'private' === $vis || ( ! empty( $a['expiresAt'] ) && $a['expiresAt'] < $now ) ) {
-					$c['private']++;
+					continue;
 				} elseif ( ! empty( $a['hasPassword'] ) ) {
 					$c['locked']++;
 				} elseif ( 'link' === $vis ) {
@@ -271,11 +285,9 @@ function webphoto_gallery_rest_check( WP_REST_Request $req ) {
 				/* translators: %d: number of albums */
 				$parts[] = sprintf( _n( '%d with a password (can’t be shown)', '%d with a password (can’t be shown)', $c['locked'], 'webphoto-gallery' ), $c['locked'] );
 			}
-			/* translators: %d: number of albums */
-			$parts[] = sprintf( _n( '%d private', '%d private', $c['private'], 'webphoto-gallery' ), $c['private'] );
 			$message = sprintf(
-				/* translators: 1: WebPhoto user name, 2: number of albums, 3: list like "3 public galleries, 0 shared by link, 11 private" */
-				_n( 'Connected as %1$s. You have %2$d album: %3$s.', 'Connected as %1$s. You have %2$d albums: %3$s.', $total, 'webphoto-gallery' ),
+				/* translators: 1: WebPhoto user name, 2: number of albums, 3: list like "3 public galleries, 2 shared by link" */
+				_n( 'Connected as %1$s. You share %2$d album: %3$s.', 'Connected as %1$s. You share %2$d albums: %3$s.', $total, 'webphoto-gallery' ),
 				$name,
 				$total,
 				implode( ', ', $parts )

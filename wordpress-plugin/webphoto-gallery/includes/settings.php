@@ -68,6 +68,7 @@ function webphoto_gallery_sanitize_url( $value ) {
 	// Saved galleries belong to the old address; keep them when the address didn't change.
 	if ( $clean !== webphoto_gallery_public_url() && $clean !== untrailingslashit( (string) get_option( 'webphoto_gallery_internal', '' ) ) ) {
 		webphoto_gallery_clear_cache();
+		$GLOBALS['webphoto_gallery_address_changed'] = true;
 	}
 	return $clean;
 }
@@ -80,9 +81,35 @@ function webphoto_gallery_sanitize_key( $value ) {
 	}
 	$value = trim( (string) $value );
 	if ( '' === $value ) {
+		// The saved key only ever goes to the address it was given for: a new address needs the key pasted again.
+		if ( ! empty( $GLOBALS['webphoto_gallery_address_changed'] ) && '' !== webphoto_gallery_api_key() ) {
+			add_settings_error( 'webphoto_gallery_api_key', 'webphoto_key_dropped', __( 'The WebPhoto address changed, so the saved account key was removed. Paste a Website plugin key for the new address.', 'webphoto-gallery' ), 'warning' );
+			return '';
+		}
 		return webphoto_gallery_api_key();
 	}
-	return preg_match( '~^wpk_[A-Za-z0-9_-]{10,200}$~', $value ) ? $value : webphoto_gallery_api_key();
+	if ( ! preg_match( '~^wpk_[A-Za-z0-9_-]{10,200}$~', $value ) ) {
+		add_settings_error( 'webphoto_gallery_api_key', 'webphoto_key_format', __( 'That doesn’t look like a WebPhoto API key (they start with wpk_). The key was not saved.', 'webphoto-gallery' ) );
+		return webphoto_gallery_api_key();
+	}
+	// Only accept keys that can't see the rest of the library.
+	$base = webphoto_gallery_fetch_url();
+	// phpcs:disable WordPress.Security.NonceVerification.Missing -- options.php checks the nonce.
+	foreach ( array( 'webphoto_gallery_internal', 'webphoto_gallery_server' ) as $field ) {
+		if ( isset( $_POST[ $field ] ) && '' !== webphoto_gallery_clean_url( wp_unslash( $_POST[ $field ] ) ) ) {
+			$base = webphoto_gallery_clean_url( wp_unslash( $_POST[ $field ] ) );
+			break;
+		}
+	}
+	// phpcs:enable
+	if ( '' !== $base ) {
+		$scope = webphoto_gallery_key_scope( $base, $value, true );
+		if ( ! is_wp_error( $scope ) && 'sites' !== $scope ) {
+			add_settings_error( 'webphoto_gallery_api_key', 'webphoto_key_scope', '' === $scope ? __( 'WebPhoto didn’t accept that key. The key was not saved.', 'webphoto-gallery' ) : webphoto_gallery_wrong_key_message() );
+			return webphoto_gallery_api_key();
+		}
+	}
+	return $value;
 }
 
 function webphoto_gallery_register_settings() {
@@ -148,7 +175,7 @@ function webphoto_gallery_settings_page() {
 				<p class="description"><?php esc_html_e( 'Public galleries always appear in the picker. To also pick albums you’ve shared by link, connect your WebPhoto account:', 'webphoto-gallery' ); ?></p>
 				<ol class="webphoto-howto">
 					<li><?php esc_html_e( 'In WebPhoto, open Settings → API keys → New API key.', 'webphoto-gallery' ); ?></li>
-					<li><?php esc_html_e( 'Name it “WordPress” and choose Read only.', 'webphoto-gallery' ); ?></li>
+					<li><?php esc_html_e( 'Name it “WordPress” and choose Website plugin.', 'webphoto-gallery' ); ?></li>
 					<li><?php esc_html_e( 'Copy the key and paste it here.', 'webphoto-gallery' ); ?></li>
 				</ol>
 				<?php if ( '' !== $key ) : ?>
@@ -162,7 +189,7 @@ function webphoto_gallery_settings_page() {
 				<?php endif; ?>
 				<input type="password" class="regular-text code webphoto-wide" id="webphoto_gallery_api_key" name="webphoto_gallery_api_key" value="" placeholder="<?php echo '' !== $key ? esc_attr__( 'Paste a new key to replace it', 'webphoto-gallery' ) : 'wpk_…'; ?>" autocomplete="new-password" spellcheck="false">
 				<p class="webphoto-status" id="webphoto-status-account" aria-live="polite"></p>
-				<p class="description"><?php esc_html_e( 'The key stays on this server. Only link-shared albums without a password are offered; private albums are never shown.', 'webphoto-gallery' ); ?></p>
+				<p class="description"><?php esc_html_e( 'A Website plugin key can only list albums you already share. It can’t see private albums or anything else in WebPhoto, even if this site were hacked.', 'webphoto-gallery' ); ?></p>
 			</div>
 
 			<div class="webphoto-card">

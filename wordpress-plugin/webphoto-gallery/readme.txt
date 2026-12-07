@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.0
+Stable tag: 1.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -63,7 +63,7 @@ Click **Add WebPhoto** next to Add Media. The same picker opens and the gallery 
 1. Download the plugin: [webphoto-gallery.zip](https://github.com/prezmc/webphoto/releases/download/wordpress-plugin/webphoto-gallery.zip). Don't unzip it.
 2. In WordPress, go to **Plugins → Add New Plugin**, click **Upload Plugin** at the top, choose the zip you downloaded, and click **Install Now**. Then click **Activate**.
 3. Go to **Settings → WebPhoto Gallery** and type the address you use to open WebPhoto (for example `https://photos.example.com`). A green tick appears when WordPress can reach it.
-4. Optional: to also pick albums you've shared by link, not just public galleries, create a read-only API key in WebPhoto under **Settings → API keys**, paste it into step 2 of the settings page, and click **Save**.
+4. Optional: to also pick albums you've shared by link, not just public galleries, create an API key in WebPhoto under **Settings → API keys** and choose **Website plugin**, paste it into step 2 of the settings page, and click **Save**. Website plugin keys can only list albums you already share, so even a hacked website can't see the rest of your library; the plugin refuses other kinds of keys.
 5. If WordPress runs on the same network as WebPhoto and can't reach the public address, open "WordPress is on the same network as WebPhoto" and give the local address. Photos still load from the public address.
 
 = Updates =
@@ -89,6 +89,13 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.4.0 =
+* Security: the account key must be a WebPhoto "Website plugin" key, which can list albums you already share and nothing else. Read-only and read & write keys are refused, so a hacked website can't reach the rest of your library. If you saved a read-only key before, the picker asks you to replace it (needs an up-to-date WebPhoto).
+* Security: the key is never sent after a redirect, never sent to an address typed into the settings check, and is removed when the WebPhoto address changes.
+* Security: contributors (who can't publish) no longer see the list of albums shared by link; they can still paste an album's link.
+* Security: answers from WebPhoto and the update server are size-limited and cleaned before use.
+* The picker warns that choosing a few photos from a link-shared album still lets visitors find the whole album.
 
 = 1.3.0 =
 * Photo size option (Small, Medium, Large, Fill the width) in the block's Layout settings, the classic editor's picker and the `size` shortcode option.

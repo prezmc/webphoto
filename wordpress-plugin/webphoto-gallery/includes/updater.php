@@ -40,6 +40,7 @@ function webphoto_gallery_release_info() {
 		array(
 			'timeout'    => 10,
 			'user-agent' => 'WebPhoto-Gallery-WordPress/' . WEBPHOTO_GALLERY_VERSION,
+			'limit_response_size' => MB_IN_BYTES,
 			'headers'    => array( 'Accept' => 'application/json' ),
 		)
 	);
@@ -49,7 +50,16 @@ function webphoto_gallery_release_info() {
 		// Only install packages from the same release location the info came from.
 		if ( is_array( $data ) && ! empty( $data['version'] ) && preg_match( '~^\d+(\.\d+){1,3}$~', (string) $data['version'] )
 			&& ! empty( $data['download_url'] ) && 0 === strpos( (string) $data['download_url'], $source ) ) {
-			$info = $data;
+			$info = array(
+				'version'      => (string) $data['version'],
+				'download_url' => esc_url_raw( (string) $data['download_url'] ),
+				'homepage'     => isset( $data['homepage'] ) ? esc_url_raw( (string) $data['homepage'] ) : '',
+				'requires'     => isset( $data['requires'] ) ? sanitize_text_field( (string) $data['requires'] ) : '',
+				'requires_php' => isset( $data['requires_php'] ) ? sanitize_text_field( (string) $data['requires_php'] ) : '',
+				'tested'       => isset( $data['tested'] ) ? sanitize_text_field( (string) $data['tested'] ) : '',
+				'last_updated' => isset( $data['last_updated'] ) ? sanitize_text_field( (string) $data['last_updated'] ) : '',
+				'changelog'    => isset( $data['changelog'] ) ? (string) $data['changelog'] : '',
+			);
 		}
 	}
 	// A failed check is retried in an hour rather than at every page load.
