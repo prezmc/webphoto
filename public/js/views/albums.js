@@ -154,6 +154,11 @@ export async function albumView(ctx, id) {
   // "Custom order": how the album has been arranged. Editors can pick it to start arranging.
   const sorts = canAdd || album.customOrder ? [['custom', 'Custom order'], ...PHOTO_SORTS] : PHOTO_SORTS;
   const dragHint = h('p.muted.small.sort-hint.hidden', icon('sort'), 'Drag photos to rearrange them (on a touch screen, touch and hold first). Or select photos and use Move to start / Move to end.');
+  // Turns on Custom order (dragging) in one click; the Sort menu still has every view.
+  const arrangeBtn = h('button.btn', {
+    title: 'Arrange photos by dragging them',
+    onClick: () => sorter.set(arrangeBtn.classList.contains('on') ? { sort: 'newest' } : { sort: 'custom', from: '', to: '' }),
+  }, icon('sort'), 'Custom order');
   const sorter = sortLoaded(grid, {
     sorts, defaultSort: album.customOrder ? 'custom' : 'newest',
     onApply: (info) => {
@@ -163,6 +168,8 @@ export async function albumView(ctx, id) {
       grid.reorderable = canAdd && info.sort === 'custom' && !info.filtered && grid.photos.length > 1;
       grid.el.classList.toggle('reorderable', grid.reorderable);
       dragHint.classList.toggle('hidden', !grid.reorderable);
+      arrangeBtn.classList.toggle('on', info.sort === 'custom');
+      arrangeBtn.setAttribute('aria-pressed', String(info.sort === 'custom'));
     },
   });
 
@@ -230,6 +237,7 @@ export async function albumView(ctx, id) {
         h('button.btn.sm.ghost', { onClick: () => ctx.navigate('/albums') }, icon('back'), 'Albums'),
         h('div.spacer'),
         canAdd ? h('button.btn', { onClick: addPhotos }, icon('image_plus'), 'Add photos') : null,
+        canAdd && data.photos.length > 1 ? arrangeBtn : null,
         h('button.btn', { onClick: () => activityDialog() }, icon('comment'), album.commentCount ? `Activity · ${album.commentCount}` : 'Activity'),
         owner ? h('button.btn.primary', { onClick: () => shareAlbumDialog(album, { onChange: drawBadge }) }, icon('share'), 'Share') : null,
         moreBtn),

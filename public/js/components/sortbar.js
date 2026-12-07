@@ -64,7 +64,7 @@ export function sortBar({ state, sorts, defaultSort, onChange, dates = true }) {
     st = { ...st, ...changes };
     // Picked the wrong way round: swap rather than show nothing.
     if (st.from && st.to && st.from > st.to) st = { ...st, from: st.to, to: st.from };
-    from.value = st.from; to.value = st.to;
+    sel.value = st.sort; from.value = st.from; to.value = st.to;
     const q = new URLSearchParams(location.search);
     for (const [k, v] of [['sort', st.sort === defaultSort ? '' : st.sort], ['from', st.from], ['to', st.to]]) v ? q.set(k, v) : q.delete(k);
     const qs = q.toString();
@@ -77,6 +77,7 @@ export function sortBar({ state, sorts, defaultSort, onChange, dates = true }) {
   const el = h('div.sortbar', { class: st.from || st.to ? 'dated' : '' },
     h('label.sb-field', icon('sort'), sel),
     ...(dates ? [h('label.sb-field', icon('calendar'), from), h('span.muted', '–'), to, clear] : []));
+  el.set = set; // change the sort or dates from elsewhere, as if picked here
   return el;
 }
 
@@ -101,5 +102,5 @@ export function sortLoaded(grid, { sorts = PHOTO_SORTS, defaultSort = 'newest', 
     onApply?.({ shown: grid.photos.length, total: pool.length, filtered: !!(st.from || st.to), sort: st.sort });
   }
   const el = sortBar({ state: st, sorts, defaultSort, dates, onChange: (s) => { st = s; grid.clearSelection(); apply(); } });
-  return { el, empty, apply };
+  return { el, empty, apply, set: (changes) => el.set(changes) };
 }
