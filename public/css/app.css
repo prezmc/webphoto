@@ -702,3 +702,5 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .tile .vbadge.live svg.icon { width: 16px; height: 16px; }
 .search .filter-btn { width: 32px; height: 32px; margin-right: -6px; color: var(--muted); }
 .search .filter-btn:hover { color: var(--text); }
+.size-breakdown summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
+.size-breakdown .tbl td { vertical-align: top; padding-top: 6px; padding-bottom: 6px; }

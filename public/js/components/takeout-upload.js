@@ -22,7 +22,9 @@ async function readExport(picked, onProgress) {
   const folders = new Map();
   const folder = (d) => folders.get(d) || folders.set(d, { sidecars: [], meta: null, media: [] }).get(d);
   const jsons = []; // { dir, name, read() }
-  let media = 0, zips = 0;
+  let media = 0, zips = 0, totalBytes = 0, jsonBytes = 0;
+  const other = new Map(); // extension → { count, bytes } for files that aren't imported
+  const countOther = (name, size) => { const ext = lower(extname(name)) || '(no extension)'; const o = other.get(ext) || other.set(ext, { count: 0, bytes: 0 }).get(ext); o.count++; o.bytes += size; };
   for (const f of picked) {
     if (/\.zip$/i.test(f.name)) {
       const z = await openZip(f);
@@ -30,15 +32,19 @@ async function readExport(picked, onProgress) {
       for (const e of z.entries) {
         const dir = dirname(e.name), name = basename(e.name);
         const ext = lower(extname(name));
-        if (ext === '.json') { if (e.size <= 1e6) jsons.push({ dir, name, read: () => z.text(e) }); }
+        totalBytes += e.size;
+        if (ext === '.json') { jsonBytes += e.size; if (e.size <= 1e6) jsons.push({ dir, name, read: () => z.text(e) }); }
         else if (ALL_EXT.has(ext)) { folder(dir).media.push({ source: `${f.name}:${e.name}`, name, size: e.size, blob: () => z.blob(e) }); media++; }
+        else countOther(name, e.size);
       }
     } else {
       const rel = f.webkitRelativePath || f.name;
       const dir = normaliseDir(dirname(rel)), name = f.name;
       const ext = lower(extname(name));
-      if (ext === '.json') { if (f.size <= 1e6) jsons.push({ dir, name, read: () => f.text() }); }
+      totalBytes += f.size;
+      if (ext === '.json') { jsonBytes += f.size; if (f.size <= 1e6) jsons.push({ dir, name, read: () => f.text() }); }
       else if (ALL_EXT.has(ext)) { folder(dir).media.push({ source: rel, name, size: f.size, blob: async () => f }); media++; }
+      else countOther(name, f.size);
     }
     onProgress({ phase: 'listing', media, zips });
   }
@@ -56,7 +62,7 @@ async function readExport(picked, onProgress) {
       if (++done % 200 === 0) onProgress({ phase: 'details', done, total: jsons.length, media, zips });
     }
   }));
-  return { folders, media, zips, sidecars };
+  return { folders, media, zips, sidecars, totalBytes, jsonBytes, other };
 }
 
 function sendItem(form, onProgress) {
@@ -119,24 +125,48 @@ export function computerImport({ getOptions, setBusy }) {
   function summaryNumbers() {
     const items = planImport(plan.folders, getOptions()); // options may have changed since picking
     plan.items = items;
+    const keyOf = (m) => `${lower(m.name)}|${m.size}|${m.sidecar?.takenAt ?? ''}`;
     const toImport = items.filter((m) => !m.skip);
     const albums = new Set(toImport.filter((m) => m.album).map((m) => m.album.title));
-    const unique = new Set(toImport.map((m) => `${lower(m.name)}|${m.size}|${m.sidecar?.takenAt ?? ''}`));
-    const skipped = { trash: 0, edited: 0, live: 0 };
-    for (const m of items) if (m.skip) skipped[m.skip]++;
-    const size = [...new Map(toImport.map((m) => [`${lower(m.name)}|${m.size}|${m.sidecar?.takenAt ?? ''}`, m.size])).values()].reduce((a, b) => a + b, 0);
-    return { toImport, albums, unique: unique.size, skipped, size };
+    const firstSize = new Map();
+    let copyBytes = 0, copies = 0;
+    for (const m of toImport) { const k = keyOf(m); if (firstSize.has(k)) { copyBytes += m.size; copies++; } else firstSize.set(k, m.size); }
+    const size = [...firstSize.values()].reduce((a, b) => a + b, 0);
+    const skipped = { trash: 0, edited: 0, live: 0 }, skippedBytes = { trash: 0, edited: 0, live: 0 };
+    for (const m of items) if (m.skip) { skipped[m.skip]++; skippedBytes[m.skip] += m.size; }
+    // Google details with no matching file: usually items Google left out, or file types not imported.
+    const used = new Set(items.map((m) => m.sidecar).filter(Boolean));
+    const orphans = new Map();
+    for (const f of plan.folders.values()) for (const sc of f.sidecars) if (!used.has(sc.data)) {
+      const ext = lower(extname(sc.data.title)) || '(no extension)';
+      orphans.set(ext, (orphans.get(ext) || 0) + 1);
+    }
+    return { toImport, albums, unique: firstSize.size, skipped, skippedBytes, size, copies, copyBytes, orphans };
   }
 
   function drawSummary() {
     const s = summaryNumbers();
     const skipped = [s.skipped.edited && `${n(s.skipped.edited)} edited copies`, s.skipped.live && `${n(s.skipped.live)} Live Photo clips`, s.skipped.trash && `${n(s.skipped.trash)} in Google’s trash`].filter(Boolean).join(', ');
+    const otherBytes = [...plan.other.values()].reduce((a, o) => a + o.bytes, 0);
+    const otherCount = [...plan.other.values()].reduce((a, o) => a + o.count, 0);
+    const skippedTotal = s.skippedBytes.edited + s.skippedBytes.live + s.skippedBytes.trash;
+    const rows = [
+      ['To upload', s.size, `${n(s.unique)} photos & videos`],
+      s.copies ? ['Album copies', s.copyBytes, `${s.copies === 1 ? '1 repeat of a photo' : `${n(s.copies)} repeats of photos`} in album folders — added to the albums, not uploaded again`] : null,
+      skippedTotal ? ['Skipped', skippedTotal, skipped] : null,
+      otherCount ? ['Not imported', otherBytes, `${otherCount === 1 ? '1 other file' : `${n(otherCount)} other files`}: ${[...plan.other.entries()].sort((a, b) => b[1].bytes - a[1].bytes).slice(0, 6).map(([ext, o]) => `${ext} ×${n(o.count)}`).join(', ')}`] : null,
+      plan.jsonBytes ? ['Google details', plan.jsonBytes, 'the .json files read for dates, places and captions'] : null,
+    ].filter(Boolean);
+    const orphanCount = [...s.orphans.values()].reduce((a, b) => a + b, 0);
     status.replaceChildren(...[
       h('div.kv',
-        h('span.k', 'Export'), h('span', `${picked.kind === 'zips' ? plural(plan.zips, 'zip file') : 'Folder'} · ${n(plan.media)} files · ${n(plan.sidecars)} with Google details`),
-        h('span.k', 'To import'), h('span', `${n(s.unique)} photos & videos (${bytes(s.size)})${s.toImport.length > s.unique ? ` — copies in album folders are uploaded once` : ''}`),
-        h('span.k', 'Albums'), h('span', s.albums.size ? `${plural(s.albums.size, 'album')} recreated` : 'None'),
-        skipped ? h('span.k', 'Skipped') : null, skipped ? h('span', skipped) : null),
+        h('span.k', 'Export'), h('span', `${picked.kind === 'zips' ? plural(plan.zips, 'zip file') : 'Folder'} · ${bytes(plan.totalBytes)} · ${n(plan.media)} photo & video files · ${n(plan.sidecars)} Google details`),
+        h('span.k', 'To import'), h('span', h('b', `${n(s.unique)} photos & videos (${bytes(s.size)})`)),
+        h('span.k', 'Albums'), h('span', s.albums.size ? `${plural(s.albums.size, 'album')} recreated` : 'None')),
+      h('details.size-breakdown', { open: true }, h('summary', `Where the ${bytes(plan.totalBytes)} goes`),
+        h('table.tbl', h('tbody', rows.map(([k, b, what]) => h('tr', h('td', h('b', k)), h('td.mono', { style: { whiteSpace: 'nowrap' } }, bytes(b)), h('td.muted', what))))),
+        orphanCount ? h('p.muted.small', `${orphanCount === 1 ? '1 Google detail file has' : `${n(orphanCount)} Google detail files have`} no matching photo in this export (${[...s.orphans.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([e, c]) => `${e} ×${n(c)}`).join(', ')}). `
+          + 'Usually these are photos shared with you by others, which Takeout doesn’t include, or parts of the export that weren’t picked.') : null),
       h('div.row', { style: { gap: '8px' } },
         h('button.btn.primary', { onClick: () => start() }, icon('upload'), 'Start import'),
         h('button.btn.ghost', { onClick: () => { picked = plan = null; status.replaceChildren(); } }, 'Choose a different export')),
