@@ -58,13 +58,15 @@ Click **Add WebPhoto** next to Add Media. The same picker opens and the gallery 
 
 == Installation ==
 
-1. Upload the `webphoto-gallery` folder to `/wp-content/plugins/`, or upload the zip under Plugins → Add New → Upload Plugin.
-2. Activate the plugin.
-3. Go to Settings → WebPhoto Gallery and enter the address you use to open WebPhoto. It checks the connection as you type.
-4. Optional: to pick albums shared by link (not just public galleries), create a read-only API key in WebPhoto under Settings → API keys and paste it in. The key stays on your server and only link-shared albums without a password are offered.
+1. Download the plugin: [webphoto-gallery.zip](https://github.com/prezmc/webphoto/releases/download/wordpress-plugin/webphoto-gallery.zip). Don't unzip it.
+2. In WordPress, go to **Plugins → Add New Plugin**, click **Upload Plugin** at the top, choose the zip you downloaded, and click **Install Now**. Then click **Activate**.
+3. Go to **Settings → WebPhoto Gallery** and type the address you use to open WebPhoto (for example `https://photos.example.com`). A green tick appears when WordPress can reach it.
+4. Optional: to also pick albums you've shared by link, not just public galleries, create a read-only API key in WebPhoto under **Settings → API keys**, paste it into step 2 of the settings page, and click **Save**.
 5. If WordPress runs on the same network as WebPhoto and can't reach the public address, open "WordPress is on the same network as WebPhoto" and give the local address. Photos still load from the public address.
 
-Use a WebPhoto version that ships this plugin (the `wordpress-plugin` folder in its repository): earlier versions tell browsers not to load their images on other sites, so the grid would stay empty.
+To update the plugin later, download the zip again and upload it the same way; WordPress asks whether to replace the installed version.
+
+Your WebPhoto server needs a version from December 2026 or later. Older versions tell browsers not to show their photos on other sites, so galleries would stay empty.
 
 == Frequently Asked Questions ==
 

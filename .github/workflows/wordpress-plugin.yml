@@ -1,0 +1,52 @@
+# Builds the WordPress plugin zip and attaches it to the "wordpress-plugin" release,
+# so there is always one permanent download link for the newest version:
+#   https://github.com/<owner>/<repo>/releases/download/wordpress-plugin/webphoto-gallery.zip
+name: WordPress plugin zip
+
+on:
+  push:
+    branches: [main]
+    paths: ['wordpress-plugin/webphoto-gallery/**', '.github/workflows/wordpress-plugin.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wordpress-plugin-zip
+  cancel-in-progress: false
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build zip
+        id: build
+        run: |
+          version=$(sed -n 's/^ \* Version: *//p' wordpress-plugin/webphoto-gallery/webphoto-gallery.php | tr -d '[:space:]')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          cd wordpress-plugin
+          zip -rqX ../webphoto-gallery.zip webphoto-gallery -x '*.DS_Store'
+          unzip -l ../webphoto-gallery.zip
+
+      - name: Publish to the wordpress-plugin release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          # Keep the tag on the commit the zip was built from.
+          git tag -f wordpress-plugin "$GITHUB_SHA"
+          git push -f origin refs/tags/wordpress-plugin
+          notes="WebPhoto Gallery $VERSION for WordPress, built from ${GITHUB_SHA::7}.
+
+          **Install:** download \`webphoto-gallery.zip\` below, then in WordPress go to Plugins → Add New Plugin → Upload Plugin, choose the zip, and click Install Now, then Activate.
+
+          This download is rebuilt automatically whenever the plugin changes. See [wordpress-plugin](https://github.com/${GITHUB_REPOSITORY}/tree/main/wordpress-plugin) for setup."
+          if gh release view wordpress-plugin >/dev/null 2>&1; then
+            gh release edit wordpress-plugin --title "WordPress plugin $VERSION" --notes "$notes" --latest=false
+          else
+            gh release create wordpress-plugin --title "WordPress plugin $VERSION" --notes "$notes" --latest=false
+          fi
+          gh release upload wordpress-plugin webphoto-gallery.zip --clobber

@@ -395,6 +395,16 @@ What happens:
 Only what Google kept can be exported: items uploaded in "Storage saver" quality
 have no full-resolution original.
 
+## Show galleries on a WordPress site
+
+The **WebPhoto Gallery** WordPress plugin puts your public and link-shared albums on a WordPress site as a photo grid with a lightbox. You pick albums, or individual photos, from their pictures; no links or codes to copy.
+
+1. Download **[webphoto-gallery.zip](https://github.com/prezmc/webphoto/releases/download/wordpress-plugin/webphoto-gallery.zip)** (don't unzip it).
+2. In WordPress: **Plugins → Add New Plugin → Upload Plugin**, choose the zip, **Install Now**, **Activate**.
+3. **Settings → WebPhoto Gallery**: type your WebPhoto address.
+
+Then add the **WebPhoto Gallery** block to a page and click **Choose from WebPhoto**. Details are in [wordpress-plugin](wordpress-plugin/).
+
 ## Faces, map and privacy
 
 * **Faces.** Detection and grouping run entirely in the `webphoto-ml`
