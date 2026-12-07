@@ -36,8 +36,9 @@ const ALBUM_COLS = `a.*, COALESCE(u.display_name, 'Shared library') AS owner_nam
 function coverOf(a) {
   let c = a.cover_photo_id && db.prepare('SELECT id, version FROM photos WHERE id = ? AND deleted_at IS NULL').get(a.cover_photo_id);
   if (!c) {
+    // No chosen cover: the album's first photo (as arranged, or the newest).
     c = db.prepare(`SELECT p.id, p.version FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
-      WHERE ap.album_id = ? AND p.deleted_at IS NULL ORDER BY p.taken_at DESC LIMIT 1`).get(a.id);
+      WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY ${photoOrder(a)} LIMIT 1`).get(a.id);
   }
   return c || null;
 }
@@ -54,6 +55,7 @@ export function albumJson(a, role) {
     firstAt: a.first_at,
     lastAt: a.last_at,
     cover: cover ? { id: cover.id, version: cover.version } : null,
+    coverChosen: !!(a.cover_photo_id && cover?.id === a.cover_photo_id),
     visibility: a.visibility,
     customOrder: !!a.custom_order,
     slug: a.visibility === 'public' ? a.slug : null,

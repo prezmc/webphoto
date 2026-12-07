@@ -138,7 +138,7 @@ export async function albumView(ctx, id) {
       onUpdate: (p) => { grid.tiles.delete(p.id); grid.render(); },
       onRemove: () => grid.render(),
       extraActions: (p, v) => [
-        owner && { icon: 'image', label: 'Use as album cover', onClick: () => patch(`/api/albums/${album.id}`, { coverPhotoId: p.id }).then(() => toast('Cover updated')).catch(toastError) },
+        owner && { icon: 'image', label: 'Use as album cover', onClick: () => patch(`/api/albums/${album.id}`, { coverPhotoId: p.id }).then(() => { album.coverChosen = true; toast('Cover updated'); }).catch(toastError) },
         (owner || p.addedBy === ctx.user.id) && { icon: 'x', label: 'Remove from album', onClick: async () => {
           try { await del(`/api/albums/${album.id}/photos`, { ids: [p.id] }); v.remove([p.id]); toast('Removed from album'); } catch (e) { toastError(e); }
         } },
@@ -219,6 +219,9 @@ export async function albumView(ctx, id) {
   const moreBtn = h('button.icon-btn', { title: 'More' }, icon('more'));
   moreBtn.addEventListener('click', () => popover(moreBtn, [
     { icon: 'download', label: 'Download all', onClick: () => { postDownload(`/api/albums/${album.id}/zip`, {}); toast('Preparing zip…'); } },
+    owner && album.coverChosen && { icon: 'image', label: 'Use first photo as cover', onClick: async () => {
+      try { const r = await patch(`/api/albums/${album.id}`, { coverPhotoId: null }); album.coverChosen = r.album.coverChosen; toast('The cover is now the album’s first photo'); } catch (e) { toastError(e); }
+    } },
     canAdd && album.customOrder && { icon: 'sort', label: 'Show newest first again', onClick: async () => {
       if (!(await confirmDialog({ title: 'Stop using the custom order?', message: 'Everyone will see this album newest first again. You can arrange it again any time: choose “Custom order” and drag photos.', confirmLabel: 'Newest first' }))) return;
       try { await del(`/api/albums/${album.id}/order`); toast('Album shows newest first'); ctx.navigate(`/albums/${album.id}`); } catch (e) { toastError(e); }
@@ -305,6 +308,9 @@ export async function albumView(ctx, id) {
       actions: [
         { icon: 'image_plus', label: 'Add to another album', onClick: () => addToAlbumDialog(ids.filter((id) => canEdit(grid.photos.find((p) => p.id === id)?.ownerId, ctx.user.id))) },
         { icon: 'download', label: 'Download', onClick: () => { postDownload('/api/photos/zip', { ids: ids.join(',') }); toast('Preparing zip…'); } },
+        owner && ids.length === 1 && { icon: 'image', label: 'Use as album cover', onClick: async () => {
+          try { await patch(`/api/albums/${album.id}`, { coverPhotoId: ids[0] }); album.coverChosen = true; grid.clearSelection(); toast('Cover updated'); } catch (e) { toastError(e); }
+        } },
         grid.reorderable && { icon: 'left', label: 'Move to start', onClick: () => moveSelected(ids, 'start') },
         grid.reorderable && { icon: 'right', label: 'Move to end', onClick: () => moveSelected(ids, 'end') },
         removable.length && { icon: 'x', label: 'Remove from album', onClick: async () => {
