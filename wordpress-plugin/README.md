@@ -10,7 +10,7 @@ Show your WebPhoto albums on a WordPress site. Pick an album from its cover pict
 4. Go to **Settings → WebPhoto Gallery** and type the address you use to open WebPhoto (for example `https://photos.example.com`). A green tick appears when it's connected.
 5. *Optional:* to also pick albums you've shared by link, create a read-only key in WebPhoto under **Settings → API keys** and paste it into the settings page. Public galleries work without it.
 
-To update later, download the zip again and upload it the same way. WordPress asks whether to replace the installed version.
+**Updates:** from version 1.2.0 on, new versions show up in WordPress like any other plugin update (Plugins screen and Dashboard → Updates), with **Update now** and optional **Enable auto-updates**. On 1.1.1 or earlier, update once by hand: download the zip again, upload it the same way, and choose **Replace current with uploaded**.
 
 Your WebPhoto server needs a version from December 2026 or later; older versions don't let other sites show their photos.
 

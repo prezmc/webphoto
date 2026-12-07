@@ -1,6 +1,7 @@
 # Builds the WordPress plugin zip and attaches it to the "wordpress-plugin" release,
 # so there is always one permanent download link for the newest version:
 #   https://github.com/<owner>/<repo>/releases/download/wordpress-plugin/webphoto-gallery.zip
+# plus info.json beside it, which installed copies of the plugin check for updates.
 name: WordPress plugin zip
 
 on:
@@ -30,6 +31,28 @@ jobs:
           cd wordpress-plugin
           zip -rqX ../webphoto-gallery.zip webphoto-gallery -x '*.DS_Store'
           unzip -l ../webphoto-gallery.zip
+          cd ..
+          # info.json: what the plugin's built-in update checker reads.
+          python3 - "$version" <<'PY'
+          import json, re, sys, datetime, os
+          version = sys.argv[1]
+          head = open('wordpress-plugin/webphoto-gallery/webphoto-gallery.php').read()
+          readme = open('wordpress-plugin/webphoto-gallery/readme.txt').read()
+          field = lambda name, text: (re.search(r'^[ *]*' + re.escape(name) + r':\s*(.+)$', text, re.M) or [None, ''])[1].strip()
+          changelog = readme.split('== Changelog ==', 1)[1].strip() if '== Changelog ==' in readme else ''
+          repo = os.environ['GITHUB_REPOSITORY']
+          json.dump({
+              'version': version,
+              'download_url': f'https://github.com/{repo}/releases/download/wordpress-plugin/webphoto-gallery.zip',
+              'homepage': f'https://github.com/{repo}/tree/main/wordpress-plugin',
+              'requires': field('Requires at least', head),
+              'requires_php': field('Requires PHP', head),
+              'tested': field('Tested up to', readme),
+              'last_updated': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M:%S'),
+              'changelog': changelog,
+          }, open('info.json', 'w'), indent=2)
+          print(open('info.json').read())
+          PY
 
       - name: Publish to the wordpress-plugin release
         env:
@@ -49,4 +72,4 @@ jobs:
           else
             gh release create wordpress-plugin --title "WordPress plugin $VERSION" --notes "$notes" --latest=false
           fi
-          gh release upload wordpress-plugin webphoto-gallery.zip --clobber
+          gh release upload wordpress-plugin webphoto-gallery.zip info.json --clobber

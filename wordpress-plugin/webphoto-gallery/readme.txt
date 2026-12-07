@@ -2,9 +2,9 @@
 Contributors: webphoto
 Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
-Tested up to: 6.9
+Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.1.1
+Stable tag: 1.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -65,7 +65,11 @@ Click **Add WebPhoto** next to Add Media. The same picker opens and the gallery 
 4. Optional: to also pick albums you've shared by link, not just public galleries, create a read-only API key in WebPhoto under **Settings → API keys**, paste it into step 2 of the settings page, and click **Save**.
 5. If WordPress runs on the same network as WebPhoto and can't reach the public address, open "WordPress is on the same network as WebPhoto" and give the local address. Photos still load from the public address.
 
-To update the plugin later, download the zip again and upload it the same way; WordPress asks whether to replace the installed version.
+= Updates =
+
+From version 1.2.0 on, updates appear in WordPress like any other plugin's: you'll see "There is a new version of WebPhoto Gallery available" on the Plugins screen and under Dashboard → Updates, with an **Update now** button. You can also click **Enable auto-updates** on the Plugins screen to have WordPress install them for you. The plugin checks this project's GitHub release a few times a day and sends nothing about your site.
+
+If you have version 1.1.1 or earlier, update once by hand: download the zip again, upload it the same way, and click **Replace current with uploaded**.
 
 Your WebPhoto server needs a version from December 2026 or later. Older versions tell browsers not to show their photos on other sites, so galleries would stay empty.
 
@@ -84,6 +88,9 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.2.0 =
+* Updates now show up in WordPress, with one-click Update now and optional automatic updates.
 
 = 1.1.1 =
 * The picker sorts albums and photos newest first, with the same sort choices as WebPhoto (newest or oldest photos, recently updated, title, most photos). The album sort is remembered.

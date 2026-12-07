@@ -15,3 +15,4 @@ delete_option( 'webphoto_gallery_server' );
 delete_option( 'webphoto_gallery_internal' );
 delete_option( 'webphoto_gallery_api_key' );
 delete_option( 'webphoto_gallery_cache_minutes' );
+delete_site_transient( 'webphoto_gallery_release' );
