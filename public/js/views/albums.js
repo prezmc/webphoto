@@ -1,5 +1,5 @@
 import { h, icon, toast, toastError, confirmDialog, promptDialog, plural, dateRange, popover, postDownload, openModal, relTime } from '../ui.js';
-import { get, post, patch, del, libraryUrls } from '../api.js';
+import { get, post, put, patch, del, libraryUrls } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
 import { shareAlbumDialog, photoPicker, addToAlbumDialog } from '../components/dialogs.js';
@@ -8,10 +8,19 @@ import { sortBar, sortLoaded, sortAlbums, readSort, PHOTO_SORTS, ALBUM_SORTS } f
 
 const VIS_BADGE = { link: ['link', 'Link'], public: ['globe', 'Public'] };
 
-function albumCard(a, ctx) {
+/** sel (your own albums only): { has(id), toggle(id), active() } — while any are selected, clicks select. */
+function albumCard(a, ctx, sel = null) {
   const vis = VIS_BADGE[a.visibility];
-  return h('div.album-card', { onClick: () => ctx.navigate(`/albums/${a.id}`) },
+  const on = !!sel?.has(a.id);
+  return h('div.album-card', {
+    class: on ? 'selected' : '',
+    onClick: (e) => {
+      if (sel && (e.target.closest('.check') || sel.active())) return sel.toggle(a.id);
+      ctx.navigate(`/albums/${a.id}`);
+    },
+  },
     h('div.cover',
+      sel ? h('button.check', { class: on ? 'on' : '', title: 'Select', 'aria-label': `Select ${a.title}` }, icon('check')) : null,
       a.cover ? h('img', { src: libraryUrls.img(a.cover, 'thumb'), alt: '', loading: 'lazy' }) : h('div.ph', icon('image')),
       h('div.vis', vis ? h('span.badge', icon(vis[0]), vis[1]) : null, a.role === 'owner' && a.memberCount ? h('span.badge', icon('users'), a.memberCount) : null)),
     h('h3', a.title),
@@ -38,6 +47,60 @@ export async function albumsView(ctx) {
       return;
     }
     const list = h('div');
+    // Select albums to change who can see them in one go.
+    const selected = new Set();
+    let order = readSort(ALBUM_SORTS, 'recent');
+    const sel = {
+      has: (id) => selected.has(id),
+      active: () => selected.size > 0,
+      toggle: (id) => { selected.has(id) ? selected.delete(id) : selected.add(id); redraw(); },
+    };
+    const redraw = () => { draw(order); showSelection(); };
+    function showSelection() {
+      if (!selected.size) return ctx.setSelection(null);
+      ctx.setSelection({
+        count: selected.size,
+        onClear: () => { selected.clear(); redraw(); },
+        onSelectAll: () => { for (const a of sortAlbums(albums, order)) if (a.role === 'owner') selected.add(a.id); redraw(); },
+        actions: [
+          { icon: 'globe', label: 'Make public', onClick: () => setVisibility('public') },
+          { icon: 'link', label: 'Share via link', onClick: () => setVisibility('link') },
+          { icon: 'lock', label: 'Make private', onClick: () => setVisibility('private') },
+        ],
+      });
+    }
+    async function setVisibility(visibility, list = albums.filter((a) => selected.has(a.id)), { undo = true } = {}) {
+      const change = list.filter((a) => a.visibility !== visibility);
+      const words = { public: 'public', link: 'shared via link', private: 'private' }[visibility];
+      if (!change.length) return toast(`${list.length === 1 ? 'It’s' : 'They’re all'} already ${words}`);
+      const n = plural(change.length, 'album');
+      if (undo && visibility === 'public' && !(await confirmDialog({
+        title: `Make ${n} public?`,
+        message: 'Anyone can view them, without signing in, and they’re listed under Public galleries. Visitors see the photos, dates and captions; locations, camera details and file names stay hidden unless you changed that in an album’s Share settings. An album with a password keeps it.',
+        confirmLabel: 'Make public',
+      }))) return;
+      if (undo && visibility === 'private' && change.some((a) => a.visibility !== 'private') && !(await confirmDialog({
+        title: `Make ${n} private?`,
+        message: 'Links to them stop working, and public ones leave Public galleries. Sharing them again later gives them new links. People you invited as members keep access.',
+        confirmLabel: 'Make private', danger: true,
+      }))) return;
+      const before = change.map((a) => ({ a, visibility: a.visibility }));
+      let done = 0, failed = 0;
+      for (const a of change) {
+        try { const r = await put(`/api/albums/${a.id}/sharing`, { visibility }); Object.assign(a, r.album); done++; } catch { failed++; }
+      }
+      selected.clear();
+      redraw();
+      const msg = `${done === 1 ? '1 album is' : `${done} albums are`} now ${words}${failed ? ` · ${failed} couldn’t be changed` : ''}`;
+      toast(msg, undo && done ? { action: { label: 'Undo', onClick: async () => {
+        for (const { a, visibility: v } of before) {
+          try { const r = await put(`/api/albums/${a.id}/sharing`, { visibility: v }); Object.assign(a, r.album); } catch {}
+        }
+        redraw();
+      } } } : undefined);
+    }
+    ctx.onKey = (e) => { if (e.key === 'Escape' && selected.size) { selected.clear(); redraw(); return true; } return false; };
+
     const draw = (st) => {
       const sorted = sortAlbums(albums, st);
       const mine = sorted.filter((a) => a.role === 'owner');
@@ -46,14 +109,14 @@ export async function albumsView(ctx) {
       list.replaceChildren(...[
         h('div.album-grid',
           dated ? null : h('div.album-card.album-new', { onClick: createAlbum }, h('div.cover', icon('plus')), h('h3', 'New album'), h('div.meta', ' ')),
-          mine.map((a) => albumCard(a, ctx))),
+          mine.map((a) => albumCard(a, ctx, sel))),
         dated && !sorted.length ? h('div.empty', h('div.art', icon('calendar')), h('h2', 'No albums from these dates'), h('p', 'Albums show up here when any of their photos fall in the range.')) : null,
         shared.length ? h('div.section-title', 'Shared with you') : null,
         shared.length ? h('div.album-grid', shared.map((a) => albumCard(a, ctx))) : null].filter(Boolean));
+      list.classList.toggle('albums-selecting', selected.size > 0);
     };
-    const state = readSort(ALBUM_SORTS, 'recent');
-    wrap.append(albums.length > 1 ? sortBar({ state, sorts: ALBUM_SORTS, defaultSort: 'recent', onChange: draw }) : h('div'), list);
-    draw(state);
+    wrap.append(albums.length > 1 ? sortBar({ state: order, sorts: ALBUM_SORTS, defaultSort: 'recent', onChange: (st) => { order = st; draw(order); } }) : h('div'), list);
+    draw(order);
   } catch (e) { toastError(e); }
 }
 

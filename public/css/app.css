@@ -244,6 +244,10 @@ textarea.input { height: auto; min-height: 84px; padding: 10px 14px; resize: ver
 .album-card .cover .ph svg.icon { width: 40px; height: 40px; stroke-width: 1.3; }
 .album-card .vis { position: absolute; top: 10px; right: 10px; display: flex; gap: 4px; }
 .album-card .vis span { background: rgba(0,0,0,.55); color: #fff; backdrop-filter: blur(6px); }
+.album-card .cover .check { position: absolute; top: 10px; left: 10px; z-index: 2; opacity: 0; transition: opacity .15s; }
+.album-card:hover .cover .check, .albums-selecting .album-card .cover .check { opacity: 1; }
+@media (hover: none) { .album-card .cover .check { opacity: .85; } }
+.album-card.selected .cover { box-shadow: 0 0 0 3px var(--accent); }
 .album-card h3 { margin: 10px 2px 2px; font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .album-card .meta { margin: 0 2px; color: var(--muted); font-size: 13px; }
 .album-new .cover { display: grid; place-items: center; border: 2px dashed var(--border); background: transparent; box-shadow: none; color: var(--muted); }
