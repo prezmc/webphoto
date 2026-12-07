@@ -15,6 +15,10 @@
   "dependencies": {
     "@huggingface/transformers": "^3.7.0",
     "onnxruntime-node": "1.21.0",
-    "sharp": "0.34.5"
+    "sharp": "0.35.6"
+  },
+  "overrides": {
+    "sharp": "$sharp",
+    "tar": "^8.1.4"
   }
 }

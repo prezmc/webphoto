@@ -9,6 +9,7 @@
 // No image or text ever leaves this container; the model is downloaded once
 // from Hugging Face into MODEL_CACHE (or baked into the image at build time).
 import http from 'node:http';
+import crypto from 'node:crypto';
 import {
   env, AutoProcessor, AutoTokenizer, CLIPVisionModelWithProjection, CLIPTextModelWithProjection, RawImage,
 } from '@huggingface/transformers';
@@ -18,6 +19,7 @@ const MODEL = process.env.ML_MODEL || 'Xenova/clip-vit-base-patch16';
 const DTYPE = process.env.ML_DTYPE || 'fp32';
 const PORT = +process.env.PORT || 3003;
 const KEY = process.env.ML_API_KEY || '';
+if (!KEY) console.warn('[ml] ML_API_KEY is not set: anyone who can reach this port can use the service. Keep it off public networks or set a key.');
 const CONCURRENCY = Math.max(1, +process.env.ML_CONCURRENCY || 1);
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 
@@ -110,12 +112,17 @@ function readBody(req, max) {
   });
 }
 
+const keyMatches = (auth) => {
+  const a = Buffer.from(String(auth || '')), b = Buffer.from(`Bearer ${KEY}`);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
 const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'GET' && req.url === '/health') {
       return send(res, 200, { ...state, queued: queue.length, active, faces: faceState });
     }
-    if (KEY && req.headers.authorization !== `Bearer ${KEY}`) return send(res, 401, { error: 'Unauthorized' });
+    if (KEY && !keyMatches(req.headers.authorization)) return send(res, 401, { error: 'Unauthorized' });
     if (req.method !== 'POST') return send(res, 404, { error: 'Not found' });
     if (req.url === '/faces') {
       if (!faceState.ready) return send(res, 503, { error: faceState.error || 'Face models are still loading' });

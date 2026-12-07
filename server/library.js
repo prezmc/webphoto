@@ -3,11 +3,11 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { db, httpError } from './db.js';
 import { outputSize } from '../public/js/edits-math.js';
-import { parseEdits, VARIANTS } from './imaging.js';
-import { getDerivative, purgePhoto, cacheKey } from './cache.js';
+import { parseEdits, VARIANTS, render } from './imaging.js';
+import { getDerivative, purgePhoto, cacheKey, sourceFor, renderQueue } from './cache.js';
 import { resolveSafe, removeOriginal } from './storage.js';
 import { forgetPhotos } from './smart.js';
 import { forgetFaces } from './faces.js';
@@ -118,7 +118,7 @@ export async function sendVideo(req, res, photo, { compat = false } = {}) {
   let file, type = photo.mime;
   if (compat || !isWebPlayable(photo)) {
     const t = await ensureTranscode(photo);
-    if (!t.ready) return res.status(202).json({ status: t.error ? 'failed' : 'processing', error: t.error || undefined });
+    if (!t.ready) return res.status(202).json({ status: t.error ? 'failed' : 'processing', error: t.error ? 'This video could not be converted for the browser' : undefined });
     file = t.file; type = 'video/mp4';
   } else {
     file = resolveSafe(photo.rel_path);
@@ -163,15 +163,30 @@ export async function sendOriginal(res, photo) {
   });
 }
 
+/**
+ * "Original" for someone other than the owner: still images are re-rendered at full size with
+ * the owner's edits and no metadata (so no GPS); videos are sent as they are.
+ */
+export async function sendCleanOriginal(res, photo, { stripLocation = true } = {}) {
+  if (photo.media_type === 'video' || (!stripLocation && !photo.edits)) return sendOriginal(res, photo);
+  const buf = await renderQueue(async () => render(await sourceFor(photo), parseEdits(photo.edits), { format: 'jpeg', quality: 95 }));
+  const base = path.basename(photo.filename, path.extname(photo.filename));
+  res.set({ 'Content-Type': 'image/jpeg', 'Content-Length': String(buf.length), 'Content-Disposition': contentDisposition(`${base}.jpg`), 'Cache-Control': 'private, no-store' });
+  res.end(buf);
+}
+
+/** A safe file name for a zip entry: no folders, no "..", whatever separators the uploader used. */
+const zipEntryName = (n) => (String(n).split(/[\\/]/).pop() || 'file').replace(/^\.+/, '').replace(/[\x00-\x1f]/g, '').slice(0, 200) || 'file';
+
 export async function sendZip(res, photos, zipName) {
   res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': contentDisposition(zipName), 'Cache-Control': 'no-store' });
-  const zip = archiver('zip', { store: true });
+  const zip = new ZipArchive({ store: true });
   zip.on('warning', () => {});
   zip.on('error', () => res.destroy());
   zip.pipe(res);
   const used = new Set();
   for (const p of photos) {
-    let name = p.filename;
+    let name = zipEntryName(p.filename);
     const ext = path.extname(name), base = path.basename(name, ext);
     for (let i = 1; used.has(name.toLowerCase()); i++) name = `${base} (${i})${ext}`;
     used.add(name.toLowerCase());

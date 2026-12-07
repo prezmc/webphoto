@@ -4,7 +4,7 @@ import { get, post, patch, put, del } from '../api.js';
 export async function adminView(ctx) {
   let tab = new URLSearchParams(location.search).get('tab') || (location.hash === '#watch' ? 'library' : 'overview');
   const body = h('div');
-  const seg = h('div.seg', [['overview', 'Overview'], ['users', 'Users'], ['library', 'Import'], ['audit', 'Audit log']].map(([k, l]) =>
+  const seg = h('div.seg', [['overview', 'Overview'], ['users', 'Users'], ['library', 'Import'], ['security', 'Security'], ['audit', 'Audit log']].map(([k, l]) =>
     h('button', { class: tab === k ? 'on' : '', onClick: (e) => { tab = k; history.replaceState(null, '', `/admin?tab=${k}`); for (const b of seg.children) b.classList.toggle('on', b === e.currentTarget); draw(); } }, l)));
   ctx.content.append(h('div.page-head', h('div.grow', h('h1', 'Administration'), h('p', 'Storage, caching, users and security.')), seg), body);
   let timer = null, takeoutTimer = null;
@@ -18,6 +18,7 @@ export async function adminView(ctx) {
       if (tab === 'overview') await overview();
       else if (tab === 'users') await users();
       else if (tab === 'library') await importTab();
+      else if (tab === 'security') await securityTab();
       else await auditTab();
     } catch (e) { body.replaceChildren(h('p.muted', e.message)); }
   }
@@ -103,12 +104,15 @@ export async function adminView(ctx) {
           h('td', h('select.input', { style: { height: '34px', width: '110px' }, onChange: (e) => update(u, { role: e.target.value }) },
             h('option', { value: 'user', selected: u.role === 'user' }, 'User'), h('option', { value: 'admin', selected: u.role === 'admin' }, 'Admin'))),
           h('td', `${u.photos.toLocaleString()} · ${bytes(u.bytes)}`),
-          h('td', u.totpEnabled ? h('span.badge.ok', 'On') : h('span.badge', 'Off')),
+          h('td', u.mfaEnabled ? h('span.badge.ok', { title: [u.totpEnabled && 'Authenticator app', u.passkeys && `${plural(u.passkeys, 'passkey')}`].filter(Boolean).join(', ') }, 'On') : h('span.badge', 'Off')),
           h('td.muted', u.lastLoginAt ? relTime(u.lastLoginAt) : 'Never'),
           h('td', switchEl(!u.disabled, (v) => update(u, { disabled: !v }))),
           h('td', { style: { textAlign: 'right', whiteSpace: 'nowrap' } },
             h('button.btn.sm', { onClick: () => resetPw(u) }, 'Reset password'),
-            u.totpEnabled ? h('button.btn.sm.ghost', { onClick: () => update(u, { resetTotp: true }) }, 'Reset 2FA') : null,
+            u.mfaEnabled ? h('button.btn.sm.ghost', { onClick: async () => {
+              if (!(await confirmDialog({ title: `Reset two-step verification for ${u.displayName}?`, message: 'Removes their authenticator app, passkeys and recovery codes, and signs them out everywhere. They can sign in with just their password (and set it up again).', confirmLabel: 'Reset', danger: true }))) return;
+              update(u, { resetMfa: true });
+            } }, 'Reset 2FA') : null,
             u.id !== ctx.user.id ? h('button.icon-btn', { title: 'Delete user', onClick: () => removeUser(u) }, icon('trash')) : null)))))));
   }
   async function update(u, changes) {
@@ -117,7 +121,7 @@ export async function adminView(ctx) {
   }
   function resetPw(u) {
     const pw = h('input.input', { type: 'password', placeholder: 'New password (min 8 characters)' });
-    openModal({ title: `Reset password for ${u.displayName}`, body: h('div.stack', h('p.muted', { style: { margin: 0 } }, 'They will be signed out everywhere.'), pw),
+    openModal({ title: `Reset password for ${u.displayName}`, body: h('div.stack', h('p.muted', { style: { margin: 0 } }, 'They are signed out everywhere, and their app passwords and API keys are revoked.'), pw),
       actions: [{ label: 'Cancel' }, { label: 'Reset', primary: true, onClick: async () => { await patch(`/api/admin/users/${u.id}`, { password: pw.value }); toast('Password reset'); } }] });
   }
   async function removeUser(u) {
@@ -247,6 +251,62 @@ export async function adminView(ctx) {
       } }, icon('plus'), 'Add folder')));
     if (location.hash === '#watch') setTimeout(() => el.scrollIntoView({ behavior: 'smooth' }), 100);
     return el;
+  }
+
+  async function securityTab() {
+    const s = await get('/api/admin/security');
+    const n = s.network;
+    const proxyWarn = !n.trustProxy && n.forwardedFor;
+    const policy = h('section.card',
+      h('div.head', h('div.ico', icon('shield')), h('div.grow', h('h3', 'Require two-step verification'),
+        h('p', 'Everyone must use an authenticator app or a passkey. People without one are asked to set it up when they next sign in, and can do nothing else until they have.'))),
+      h('div.row', switchEl(s.require2fa, async (v) => {
+        try { await put('/api/admin/security', { require2fa: v }); toast(v ? 'Two-step verification is now required' : 'Two-step verification is optional'); } catch (e) { toastError(e); }
+        draw();
+      }), h('span', s.require2fa ? 'Required for everyone' : 'Optional')),
+      s.usersWithout2fa.length ? h('p.muted.small', { style: { marginBottom: 0 } }, `Not set up yet: ${s.usersWithout2fa.join(', ')}`) : null);
+
+    const blocked = s.throttle.filter((t) => t.blockedUntil);
+    const throttle = h('section.card', { style: { padding: '8px 8px 4px' } },
+      h('div.row', { style: { padding: '10px 12px' } },
+        h('div.grow', h('h3', { style: { margin: 0 } }, 'Failed sign-in attempts'),
+          h('p.muted.small', { style: { margin: '4px 0 0' } }, `Last 24 hours. ${plural(blocked.length, 'source')} blocked right now. Blocks back off exponentially and clear after a success; browsers that signed in to an account before aren’t caught by account-wide blocks.`)),
+        s.throttle.length ? h('button.btn.sm', { onClick: async () => { try { await del('/api/admin/security/throttle'); toast('All blocks cleared'); draw(); } catch (e) { toastError(e); } } }, 'Clear all') : null),
+      s.throttle.length ? h('table.tbl',
+        h('thead', h('tr', h('th', 'What'), h('th', 'Account'), h('th', 'From'), h('th', 'Failures'), h('th', 'Last'), h('th', 'Status'), h('th', ''))),
+        h('tbody', s.throttle.map((t) => h('tr',
+          h('td', t.label),
+          h('td.mono', t.account || '—'),
+          h('td.mono.small', t.source.replace(/^ip:/, '').replace(/^device:.*/, 'known device')),
+          h('td', String(t.fails)),
+          h('td.muted', { title: realDate(t.lastAt) }, relTime(t.lastAt)),
+          h('td', t.blockedUntil ? h('span.badge.bad', { title: realDate(t.blockedUntil) }, `Blocked ${Math.max(1, Math.ceil((t.blockedUntil - Date.now()) / 60000))} min`) : h('span.badge', 'Watching')),
+          h('td', { style: { textAlign: 'right' } }, h('button.btn.sm', { onClick: async () => { try { await del(`/api/admin/security/throttle/${t.key}`); draw(); } catch (e) { toastError(e); } } }, 'Unblock')))))) : h('p.muted', { style: { padding: '0 12px' } }, 'No failed attempts in the last 24 hours.'));
+
+    const kv = (k, v, warn) => h('tr', h('td.muted', k), h('td.mono', { style: warn ? { color: 'var(--danger)' } : null }, v));
+    const network = h('section.card',
+      h('div.head', h('div.ico', icon('server')), h('div.grow', h('h3', 'How this server sees you'),
+        h('p', 'Rate limits and blocks are per client IP, so behind a reverse proxy (e.g. Nginx Proxy Manager) set TRUST_PROXY so the server sees real IPs.'))),
+      h('table.tbl', h('tbody',
+        kv('Your IP', n.yourIp || '—', proxyWarn),
+        kv('X-Forwarded-For', n.forwardedFor || '(none)'),
+        kv('TRUST_PROXY', JSON.stringify(n.trustProxy), proxyWarn),
+        kv('Protocol / host', `${n.protocol}://${n.host}`),
+        kv('COOKIE_SECURE', String(n.cookieSecure), n.protocol === 'https' && !n.cookieSecure),
+        kv('Passkey RP ID', n.webauthnRpId || `(from the request: ${n.host})`))),
+      proxyWarn ? h('p.small', { style: { color: 'var(--danger)', marginBottom: 0 } }, 'Requests come through a proxy but TRUST_PROXY is off, so every visitor looks like the proxy and shares one rate limit. Set TRUST_PROXY=1 (one proxy hop) or the proxy’s IP.') : null);
+
+    const recent = h('section.card', { style: { padding: '6px 8px' } },
+      h('h3', { style: { padding: '8px 12px 0' } }, 'Recent sign-in events'),
+      s.recent.length ? h('table.tbl',
+        h('thead', h('tr', h('th', 'When'), h('th', 'User'), h('th', 'Event'), h('th', 'Detail'), h('th', 'IP'))),
+        h('tbody', s.recent.map((e) => h('tr',
+          h('td.muted', { title: realDate(e.at), style: { whiteSpace: 'nowrap' } }, relTime(e.at)),
+          h('td', e.user || '—'),
+          h('td', h('span', { class: `badge ${/failed|blocked/.test(e.action) ? 'bad' : ''}` }, e.action)),
+          h('td.small', e.detail || ''),
+          h('td.mono', e.ip || ''))))) : h('p.muted', { style: { padding: '0 12px' } }, 'Nothing yet.'));
+    body.replaceChildren(h('div.settings', { style: { maxWidth: 'none' } }, policy, throttle, network, recent));
   }
 
   async function auditTab() {

@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { config } from './config.js';
-import { db, now } from './db.js';
+import { db, now, getSetting, audit } from './db.js';
+import { rememberDevice, throttleOrThrow, failAndThrow, recordSuccess, checkThrottle, recordFailure } from './throttle.js';
 
 export const SESSION_COOKIE = 'wp_session';
 const DAY = 86400000;
@@ -21,20 +22,38 @@ export function validateUsername(u) {
   return null;
 }
 
-export const publicUser = (u) => ({
-  id: u.id,
-  username: u.username,
-  displayName: u.display_name,
-  role: u.role,
-  totpEnabled: !!u.totp_enabled,
-});
+export const passkeyCount = (userId) => db.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?').get(userId).n;
+/** Two-step sign-in is on when the account has an authenticator app or at least one passkey. */
+export const mfaEnabled = (u) => !!u.totp_enabled || passkeyCount(u.id) > 0;
+export const require2faPolicy = () => getSetting('require_2fa') === '1';
 
-export function createSession(req, res, userId) {
+export const publicUser = (u) => {
+  const passkeys = passkeyCount(u.id);
+  const mfa = !!u.totp_enabled || passkeys > 0;
+  return {
+    id: u.id,
+    username: u.username,
+    displayName: u.display_name,
+    role: u.role,
+    totpEnabled: !!u.totp_enabled,
+    passkeys,
+    mfaEnabled: mfa,
+    recoveryCodesLeft: mfa ? db.prepare('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL').get(u.id).n : 0,
+    // Administrators can require two-step sign-in; until it's set up the account can only reach its security settings.
+    mfaSetupRequired: !mfa && require2faPolicy(),
+  };
+};
+
+/** method: how the user proved who they are, e.g. 'password', 'password+totp', 'passkey'. */
+export function createSession(req, res, userId, method = 'password') {
   const token = crypto.randomBytes(32).toString('base64url');
   const t = now();
+  // Never reuse a session id the browser already had (fixation); drop it.
+  const old = req.cookies?.[SESSION_COOKIE];
+  if (old) db.prepare('DELETE FROM sessions WHERE id = ?').run(sha256(old));
   db.prepare(
-    'INSERT INTO sessions (id, user_id, created_at, last_seen_at, expires_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  ).run(sha256(token), userId, t, t, t + config.sessionDays * DAY, req.ip, (req.get('user-agent') || '').slice(0, 300));
+    'INSERT INTO sessions (id, user_id, created_at, last_seen_at, expires_at, ip, user_agent, auth_method) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(sha256(token), userId, t, t, t + config.sessionDays * DAY, req.ip, (req.get('user-agent') || '').slice(0, 300), method);
   db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(t, userId);
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
@@ -43,6 +62,9 @@ export function createSession(req, res, userId) {
     maxAge: config.sessionDays * DAY,
     path: '/',
   });
+  // Then remember this browser for the account (see throttle.js).
+  const u = db.prepare('SELECT username FROM users WHERE id = ?').get(userId);
+  if (u) rememberDevice(req, res, u.username);
 }
 
 export function destroySession(req, res) {
@@ -53,15 +75,22 @@ export function destroySession(req, res) {
 // API keys: "Authorization: Bearer wpk_…" (or X-API-Key). Keys act as their user, but
 // never reach admin, account/security settings or the locked folder; 'read' keys can't change anything.
 export const API_KEY_PREFIX = 'wpk_';
-const API_KEY_BLOCKED = [/^\/api\/admin\b/, /^\/api\/auth\/(?!status$|me$)/, /^\/api\/locked\b/, /^\/api\/keys\b/];
-const READ_POSTS = [/^\/api\/photos\/(zip|summaries|exists)$/, /^\/api\/albums\/[^/]+\/zip$/];
+// (Express matches routes case-insensitively, so these must too; the routers also refuse keys themselves.)
+const API_KEY_BLOCKED = [/^\/api\/+admin\b/i, /^\/api\/+auth\/+(?!status\/?$|me\/?$)/i, /^\/api\/+locked\b/i, /^\/api\/+keys\b/i];
+const READ_POSTS = [/^\/api\/photos\/(zip|summaries|exists)$/i, /^\/api\/albums\/[^/]+\/zip$/i];
 function loadApiKey(req, res, next) {
   const auth = req.get('authorization') || '';
   const key = auth.startsWith('Bearer ') ? auth.slice(7).trim() : (req.get('x-api-key') || '').trim();
   if (!key.startsWith(API_KEY_PREFIX)) return next();
+  const blocked = checkThrottle(req, 'apikey', req.ip);
+  if (blocked) return res.status(429).set('Retry-After', String(blocked.retryAfter)).json({ error: blocked.message });
   const row = db.prepare(`SELECT k.id AS kid, k.scope, k.expires_at AS kexp, k.last_used_at AS kused, u.* FROM api_keys k
     JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?`).get(sha256(key));
-  if (!row || row.disabled || (row.kexp && row.kexp < now())) return res.status(401).json({ error: 'Invalid or expired API key' });
+  if (!row || row.disabled || (row.kexp && row.kexp < now())) {
+    const b = recordFailure(req, 'apikey', req.ip);
+    if (b) return res.status(429).set('Retry-After', String(b.retryAfter)).json({ error: b.message });
+    return res.status(401).json({ error: 'Invalid or expired API key' });
+  }
   const path = req.originalUrl.split('?')[0];
   if (API_KEY_BLOCKED.some((re) => re.test(path))) return res.status(403).json({ error: 'API keys cannot use this endpoint' });
   if (row.scope !== 'full' && !['GET', 'HEAD'].includes(req.method) && !READ_POSTS.some((re) => re.test(path))) {
@@ -78,7 +107,7 @@ export function loadUser(req, res, next) {
   const token = req.cookies?.[SESSION_COOKIE];
   if (!token) return loadApiKey(req, res, next);
   const row = db
-    .prepare('SELECT s.id AS sid, s.last_seen_at, s.expires_at, s.unlocked_until, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?')
+    .prepare('SELECT s.id AS sid, s.last_seen_at, s.expires_at, s.unlocked_until, s.created_at AS s_created, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?')
     .get(sha256(token));
   if (!row || row.expires_at < now() || row.disabled) return next();
   // Sliding expiry, written at most every 5 minutes.
@@ -89,6 +118,43 @@ export function loadUser(req, res, next) {
   // Locked folder: unlocked per session, for a few minutes after entering the PIN.
   Object.defineProperty(req.user, 'unlocked', { value: !!row.unlocked_until && row.unlocked_until > now(), enumerable: false });
   req.sessionId = row.sid;
+  req.sessionCreatedAt = row.s_created;
+  next();
+}
+
+// Two-step policy: while an account that must use two-step sign-in hasn't set it up, its
+// browser session only reaches /api/auth (status, sign-out and the security settings).
+export function mfaPolicyGuard(req, res, next) {
+  if (!req.user?.mfaSetupRequired || req.apiKey) return next();
+  if (/^\/auth(\/|$)/.test(req.path)) return next();
+  res.status(403).json({ error: 'Your administrator requires two-step verification. Set it up in Settings to continue.', needMfaSetup: true });
+}
+
+// Sensitive account changes (adding sign-in methods, app passwords, keys) need a recent sign-in
+// or the password again, so a stolen session cookie can't quietly add its own way back in.
+const RECENT_AUTH_MS = 15 * 60000;
+export async function requireRecentAuth(req, res) {
+  if (req.apiKey) throw Object.assign(new Error('Not available to API keys'), { status: 403 });
+  if (req.sessionCreatedAt && now() - req.sessionCreatedAt < RECENT_AUTH_MS) return;
+  const password = req.body?.password;
+  if (!password) throw Object.assign(new Error('Enter your password to continue'), { status: 403, extra: { needPassword: true } });
+  throttleOrThrow(req, res, 'login', req.user.username);
+  const u = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+  if (!(await verifyPassword(password, u?.password_hash))) {
+    audit(req, 'reauth_failed');
+    failAndThrow(req, res, 'login', req.user.username, 403, 'Password is incorrect', { needPassword: true });
+  }
+  recordSuccess(req, 'login', req.user.username);
+  // A fresh confirmation counts as a recent sign-in for the next few minutes.
+  if (req.sessionId) {
+    db.prepare('UPDATE sessions SET created_at = ? WHERE id = ?').run(now(), req.sessionId);
+    req.sessionCreatedAt = now();
+  }
+}
+
+/** Router guard: browser sessions only (admin, account security, locked folder, key management). */
+export function noApiKeys(req, res, next) {
+  if (req.apiKey) return res.status(403).json({ error: 'API keys cannot use this endpoint' });
   next();
 }
 
@@ -146,15 +212,17 @@ function hotp(key, counter) {
   return String(code).padStart(6, '0');
 }
 export const newTotpSecret = () => b32encode(crypto.randomBytes(20));
-export function verifyTotp(secret, code) {
+/** Returns the matching time step (for replay protection), or false. Steps at or before lastStep are refused. */
+export function verifyTotp(secret, code, lastStep = null) {
   code = String(code ?? '').replace(/\s/g, '');
   if (!secret || !/^\d{6}$/.test(code)) return false;
   const key = b32decode(secret);
   const step = Math.floor(Date.now() / 30000);
+  let match = false;
   for (let i = -1; i <= 1; i++) {
-    if (crypto.timingSafeEqual(Buffer.from(hotp(key, step + i)), Buffer.from(code))) return true;
+    if (crypto.timingSafeEqual(Buffer.from(hotp(key, step + i)), Buffer.from(code)) && (lastStep == null || step + i > lastStep)) match = step + i;
   }
-  return false;
+  return match;
 }
 
 export function hmac(value) {

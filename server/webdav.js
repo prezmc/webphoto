@@ -11,18 +11,18 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
 import { config } from './config.js';
 import { db, now, audit } from './db.js';
 import { sha256 } from './auth.js';
+import { checkThrottle, recordFailure, recordSuccess, ipLimiter } from './throttle.js';
 import { storageHealth, resolveSafe } from './storage.js';
 import { ingestFile } from './ingest.js';
 import { mediaKind } from './media.js';
 
 export const davRouter = Router();
 
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false,
+const authLimiter = ipLimiter({
+  limit: 30,
   requestWasSuccessful: (_req, res) => res.statusCode !== 401,
   skipSuccessfulRequests: true,
   handler: (_req, res) => res.status(429).type('text').send('Too many failed sign-ins'),
@@ -34,9 +34,16 @@ function authenticate(req) {
   const [username, ...rest] = Buffer.from(m[1], 'base64').toString('utf8').split(':');
   const token = rest.join(':');
   if (!username || !token) return null;
+  const blocked = checkThrottle(req, 'dav', username);
+  if (blocked) return { blocked };
   const row = db.prepare(`SELECT ap.id AS ap_id, u.id, u.username, u.disabled FROM app_passwords ap JOIN users u ON u.id = ap.user_id
     WHERE ap.token_hash = ? AND u.username = ? COLLATE NOCASE`).get(sha256(token), username);
-  if (!row || row.disabled) return null;
+  if (!row || row.disabled) {
+    audit(req, 'dav_auth_failed', username.slice(0, 64));
+    const b = recordFailure(req, 'dav', username);
+    return b ? { blocked: b } : null;
+  }
+  recordSuccess(req, 'dav', username);
   db.prepare('UPDATE app_passwords SET last_used_at = ?, last_ip = ? WHERE id = ?').run(now(), req.ip, row.ap_id);
   return { id: row.id, username: row.username };
 }
@@ -126,6 +133,7 @@ davRouter.use(async (req, res, next) => {
 
 davRouter.use(async (req, res) => {
   const user = authenticate(req);
+  if (user?.blocked) return res.set('Retry-After', String(user.blocked.retryAfter)).status(429).type('text').send(user.blocked.message);
   if (!user) return res.set('WWW-Authenticate', 'Basic realm="WebPhoto", charset="UTF-8"').status(401).type('text').send('App password required');
   const p = davPath(req.path);
   if (!p) return res.status(400).end();
@@ -192,7 +200,7 @@ davRouter.use(async (req, res) => {
         if (isDir(user.id, p)) return res.type('text').send('WebPhoto backup folder. Use a WebDAV client to browse.');
         return res.status(404).end();
       }
-      const photo = f.photo_id && db.prepare('SELECT rel_path FROM photos WHERE id = ? AND locked = 0').get(f.photo_id);
+      const photo = f.photo_id && db.prepare('SELECT rel_path FROM photos WHERE id = ? AND owner_id = ? AND locked = 0 AND deleted_at IS NULL').get(f.photo_id, user.id);
       if (!photo) return res.status(404).end();
       return res.sendFile(resolveSafe(photo.rel_path), { dotfiles: 'allow', headers: { 'Content-Type': 'application/octet-stream' } });
     }

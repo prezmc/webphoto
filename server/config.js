@@ -42,6 +42,12 @@ export const config = {
   sessionDays: num(env.SESSION_DAYS, 30),
   trashDays: num(env.TRASH_DAYS, 30),
   trustProxy: parseTrustProxy(env.TRUST_PROXY),
+  // Passkeys (WebAuthn). Empty = taken from each request's Host (fine for one hostname).
+  // Set both when the app has several names, e.g. WEBAUTHN_RP_ID=photos.example.com and
+  // WEBAUTHN_ORIGINS=https://photos.example.com,https://lan.photos.example.com (each origin's host must be
+  // the RP ID or a subdomain of it). Passkeys are tied to the RP ID: changing it later orphans them.
+  webauthnRpId: (env.WEBAUTHN_RP_ID || '').trim().toLowerCase(),
+  webauthnOrigins: (env.WEBAUTHN_ORIGINS || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean),
   storageHealthIntervalMs: num(env.STORAGE_CHECK_SECONDS, 30) * 1000,
 
   // Optional local ML service for smart (semantic) search. Empty = disabled.

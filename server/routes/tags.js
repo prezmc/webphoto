@@ -34,8 +34,9 @@ r.post('/apply', (req, res) => {
   const add = Array.isArray(req.body?.add) ? req.body.add : [];
   const remove = Array.isArray(req.body?.remove) ? req.body.remove : [];
   if (!ids.length) throw httpError(400, 'No photos selected');
-  const own = db.prepare('SELECT 1 FROM photos WHERE id = ? AND owner_id = ?');
-  const mine = ids.filter((id) => own.get(id, req.user.id));
+  // Locked-folder photos only while the folder is unlocked in this session.
+  const own = db.prepare('SELECT 1 FROM photos WHERE id = ? AND owner_id = ? AND (locked = 0 OR ?)');
+  const mine = ids.filter((id) => own.get(id, req.user.id, req.user.unlocked ? 1 : 0));
   db.transaction(() => {
     for (const name of add.slice(0, 50)) {
       const t = ensureTag(req.user.id, name);

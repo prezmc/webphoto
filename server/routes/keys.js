@@ -2,10 +2,10 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { db, now, audit, httpError } from '../db.js';
-import { requireAuth, sha256, API_KEY_PREFIX } from '../auth.js';
+import { noApiKeys, requireAuth, sha256, API_KEY_PREFIX, requireRecentAuth } from '../auth.js';
 
 const r = Router();
-r.use(requireAuth);
+r.use(noApiKeys, requireAuth);
 
 const json = (k) => ({
   id: k.id, name: k.name, prefix: k.prefix, scope: k.scope,
@@ -16,7 +16,8 @@ r.get('/', (req, res) => {
   res.json({ keys: db.prepare('SELECT * FROM api_keys WHERE user_id = ? ORDER BY created_at DESC').all(req.user.id).map(json) });
 });
 
-r.post('/', (req, res) => {
+r.post('/', async (req, res) => {
+  await requireRecentAuth(req, res);
   const name = String(req.body?.name || '').trim().slice(0, 60);
   if (!name) throw httpError(400, 'Give the key a name, e.g. the script or app that will use it');
   const scope = req.body?.scope === 'full' ? 'full' : 'read';

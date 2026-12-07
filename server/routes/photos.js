@@ -12,6 +12,7 @@ import { purgePhoto, renderQueue, sourceFor, getDerivative } from '../cache.js';
 import {
   photoSummary, photoDetails, getViewablePhoto, getOwnedPhoto, sendDerivative, sendOriginal, sendZip, sendVideo,
   purgePhotos, escapeLike, contentDisposition, lockPhotos,
+  sendCleanOriginal,
 } from '../library.js';
 import { albumAccess } from './albums.js';
 import { smartReady, smartSearch, nudgeIndexer } from '../smart.js';
@@ -344,6 +345,8 @@ r.get('/:id/enhance', async (req, res) => {
 
 r.get('/:id/img/:variant', async (req, res) => {
   const p = getViewablePhoto(req.params.id, req.user);
+  // 'base' is the unedited image: only the owner sees what was cropped or edited away.
+  if (req.params.variant === 'base' && p.owner_id !== req.user.id) throw httpError(404, 'Not found');
   await sendDerivative(req, res, p, req.params.variant, p.locked ? 'private, no-store' : 'private, max-age=31536000, immutable');
 });
 
@@ -355,13 +358,15 @@ r.get('/:id/video', async (req, res) => {
 /** A Live Photo's motion clip. */
 r.get('/:id/live', async (req, res) => {
   const p = getViewablePhoto(req.params.id, req.user);
-  const clip = p.live_video_id && db.prepare('SELECT * FROM photos WHERE id = ? AND live_photo_id = ?').get(p.live_video_id, p.id);
+  const clip = p.live_video_id && db.prepare('SELECT * FROM photos WHERE id = ? AND live_photo_id = ? AND locked = ?').get(p.live_video_id, p.id, p.locked);
   if (!clip) throw httpError(404, 'Not a Live Photo');
   await sendVideo(req, res, clip, { compat: req.query.compat === '1' });
 });
 
 r.get('/:id/original', async (req, res) => {
   const p = getViewablePhoto(req.params.id, req.user);
+  // Album members get the edited photo without location metadata, not the owner's raw file.
+  if (p.owner_id !== req.user.id) return sendCleanOriginal(res, p, { stripLocation: true });
   await sendOriginal(res, p);
 });
 
@@ -371,7 +376,7 @@ r.get('/:id/export', async (req, res) => {
   const w = Math.min(16384, Math.max(0, Math.round(+req.query.w || 0))) || undefined;
   const h = Math.min(16384, Math.max(0, Math.round(+req.query.h || 0))) || undefined;
   const quality = Math.min(100, Math.max(1, Math.round(+req.query.q || 90)));
-  const withEdits = req.query.edits !== '0';
+  const withEdits = req.query.edits !== '0' || p.owner_id !== req.user.id;
   const src = await sourceFor(p);
   const buf = await renderQueue(() => render(src, withEdits ? parseEdits(p.edits) : null, { w, h, format, quality }));
   const base = path.basename(p.filename, path.extname(p.filename));

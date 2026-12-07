@@ -10,6 +10,9 @@ self.addEventListener('fetch', (e) => {
 });
 
 async function receiveShare(request) {
+  // Only the OS share sheet (or this site) may hand us files; ignore cross-site form posts.
+  const site = request.headers.get('sec-fetch-site');
+  if (site && site !== 'none' && site !== 'same-origin') return Response.redirect('/backup', 303);
   try {
     const form = await request.formData();
     const cache = await caches.open('wp-share');

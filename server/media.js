@@ -144,9 +144,14 @@ function parseVideoDate(tags) {
   return Number.isFinite(t) && t > 0 ? { utc: t } : null;
 }
 
+// Untrusted input: only read local files, and only with real video demuxers, so a crafted
+// "video" (e.g. an HLS playlist) can't make ffmpeg fetch URLs or read other files.
+const SAFE_INPUT = ['-protocol_whitelist', 'file', '-format_whitelist',
+  'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,mpegvideo,asf,flv,dv,h264,hevc,mjpeg,ogg'];
+
 export async function probeVideo(file) {
   if (!tools.ffprobe) throw new Error('Video support needs ffmpeg/ffprobe installed');
-  const out = JSON.parse((await run(FFPROBE, ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', file], { timeout: 60000 })).toString());
+  const out = JSON.parse((await run(FFPROBE, ['-v', 'quiet', ...SAFE_INPUT, '-print_format', 'json', '-show_format', '-show_streams', file], { timeout: 60000 })).toString());
   const v = (out.streams || []).find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
   if (!v) throw new Error('No video stream found');
   const tags = Object.fromEntries(Object.entries({ ...(out.format?.tags || {}), ...(v.tags || {}) }).map(([k, val]) => [k.toLowerCase(), val]));
@@ -172,7 +177,7 @@ export const videoMime = (name) => VIDEO_MIME[path.extname(name).toLowerCase()] 
 export async function videoPoster(file, duration) {
   if (!tools.ffmpeg) throw new Error('Video support needs ffmpeg installed');
   const at = duration > 2 ? Math.min(1, duration / 3) : 0;
-  const frame = await run(FFMPEG, ['-v', 'error', '-ss', String(at), '-i', file, '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'], { timeout: 60000 });
+  const frame = await run(FFMPEG, ['-v', 'error', '-ss', String(at), ...SAFE_INPUT, '-i', file, '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'], { timeout: 60000 });
   if (!frame.length) throw new Error('Could not extract a video frame');
   return toJpeg(sharp(frame));
 }
@@ -186,7 +191,7 @@ export const isWebPlayable = (p) => PLAYABLE_CONTAINERS.has(p.mime) && PLAYABLE_
 export async function transcodeVideo(file, outFile) {
   const tmp = `${outFile}.part.mp4`;
   await fsp.mkdir(path.dirname(outFile), { recursive: true });
-  await run(FFMPEG, ['-v', 'error', '-y', '-i', file,
+  await run(FFMPEG, ['-v', 'error', '-y', ...SAFE_INPUT, '-i', file,
     '-map', '0:v:0', '-map', '0:a:0?',
     '-vf', "scale='if(gt(iw,ih),min(1920,iw),-2)':'if(gt(iw,ih),-2,min(1920,ih))'",
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',

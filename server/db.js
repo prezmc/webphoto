@@ -249,6 +249,36 @@ CREATE TRIGGER IF NOT EXISTS xmp_album_ren AFTER UPDATE OF title ON albums
 addColumn('albums', 'share_meta', 'TEXT');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_slug ON albums(slug) WHERE slug IS NOT NULL');
 db.exec('CREATE INDEX IF NOT EXISTS idx_photos_gps ON photos(owner_id, gps_lat) WHERE gps_lat IS NOT NULL');
+// Security: TOTP replay guard + pending secret, recovery codes, passkeys, how a session signed in.
+addColumn('users', 'totp_pending', 'TEXT');
+addColumn('users', 'totp_last_step', 'INTEGER');
+addColumn('users', 'webauthn_handle', 'TEXT');
+addColumn('sessions', 'auth_method', 'TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS recovery_codes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_recovery_user ON recovery_codes(user_id);
+CREATE TABLE IF NOT EXISTS passkeys (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cred_id TEXT NOT NULL UNIQUE,
+  public_key BLOB NOT NULL,
+  counter INTEGER NOT NULL DEFAULT 0,
+  transports TEXT,
+  name TEXT NOT NULL,
+  rp_id TEXT NOT NULL,
+  aaguid TEXT,
+  device_type TEXT,
+  backed_up INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER,
+  last_ip TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);`);
 
 export const now = () => Date.now();
 export const newId = (bytes = 8) => crypto.randomBytes(bytes).toString('hex');
@@ -263,6 +293,13 @@ export function setSetting(key, value) {
 export function audit(req, action, detail) {
   db.prepare('INSERT INTO audit_log (at, user_id, action, detail, ip) VALUES (?, ?, ?, ?, ?)').run(
     now(), req?.user?.id ?? null, action, detail ? String(detail).slice(0, 500) : null, req?.ip ?? null,
+  );
+}
+
+/** Audit an event for a user who isn't signed in yet (e.g. during sign-in). */
+export function auditFor(req, userId, action, detail) {
+  db.prepare('INSERT INTO audit_log (at, user_id, action, detail, ip) VALUES (?, ?, ?, ?, ?)').run(
+    now(), userId ?? null, action, detail ? String(detail).slice(0, 500) : null, req?.ip ?? null,
   );
 }
 

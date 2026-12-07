@@ -19,7 +19,7 @@
 # Kept in sync with docker/build-libvips.sh (separate Docker build context).
 set -eu
 
-VIPS_VERSION="${VIPS_VERSION:-8.17.3}"
+VIPS_VERSION="${VIPS_VERSION:-8.18.8}"
 HWY_VERSION="${HWY_VERSION:-1.2.0}"
 PREFIX=/opt/vips
 mkdir -p "$PREFIX"

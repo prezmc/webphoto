@@ -1,15 +1,15 @@
 // Unauthenticated access to shared ("anyone with the link") and public albums.
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
 import { config } from '../config.js';
-import { db, now, httpError } from '../db.js';
+import { db, now, httpError, audit } from '../db.js';
 import { hmac, safeEqual, verifyPassword } from '../auth.js';
-import { photoSummary, photoDetails, sendDerivative, sendOriginal, sendZip, sendVideo } from '../library.js';
+import { throttleOrThrow, failAndThrow, recordSuccess, ipLimiter } from '../throttle.js';
+import { photoSummary, photoDetails, sendDerivative, sendOriginal, sendCleanOriginal, sendZip, sendVideo } from '../library.js';
 import { albumJson, shareMeta } from './albums.js';
 import path from 'node:path';
 
 const r = Router();
-const unlockLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many attempts. Try again later.' } });
+const unlockLimiter = ipLimiter({ limit: 30, skipSuccessfulRequests: true, message: { error: 'Too many attempts. Try again later.' } });
 
 const ALBUM_COLS = `a.*, u.display_name AS owner_name,
   (SELECT COUNT(*) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS photo_count,
@@ -17,11 +17,13 @@ const ALBUM_COLS = `a.*, u.display_name AS owner_name,
   (SELECT MAX(p.taken_at) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS last_at`;
 
 const cookieName = (a) => `wp_share_${a.id}`;
-const unlockValue = (a) => hmac(`${a.id}:${a.share_password_hash}`);
+const UNLOCK_MS = 7 * 86400000;
+// "<expiry>.<hmac(album, password hash, expiry)>": stops working after a week or when the password changes.
+const unlockValue = (a, exp) => `${exp}.${hmac(`${a.id}:${a.share_password_hash}:${exp}`)}`;
 
 function loadShare(token) {
   const a = db.prepare(`SELECT ${ALBUM_COLS} FROM albums a JOIN users u ON u.id = a.owner_id
-    WHERE a.share_token = ? AND a.visibility IN ('link', 'public')`).get(String(token));
+    WHERE a.share_token = ? AND a.visibility IN ('link', 'public') AND u.disabled = 0`).get(String(token));
   if (!a) throw httpError(404, 'This link is invalid or sharing has been turned off');
   if (a.share_expires_at && a.share_expires_at < now()) throw httpError(410, 'This shared link has expired');
   return a;
@@ -29,7 +31,8 @@ function loadShare(token) {
 function isUnlocked(req, a) {
   if (!a.share_password_hash) return true;
   const c = req.cookies?.[cookieName(a)];
-  return !!c && safeEqual(c, unlockValue(a));
+  const exp = +String(c || '').split('.')[0];
+  return !!c && exp > now() && safeEqual(c, unlockValue(a, exp));
 }
 function requireUnlocked(req, a) {
   if (!isUnlocked(req, a)) throw httpError(401, 'Password required', { needPassword: true });
@@ -70,7 +73,7 @@ const downloadName = (a, p, i) => (shareMeta(a).filename ? p.filename
 
 r.get('/explore', (_req, res) => {
   const rows = db.prepare(`SELECT ${ALBUM_COLS} FROM albums a JOIN users u ON u.id = a.owner_id
-    WHERE a.visibility = 'public' AND a.share_token IS NOT NULL AND (a.share_expires_at IS NULL OR a.share_expires_at > ?)
+    WHERE a.visibility = 'public' AND a.share_token IS NOT NULL AND u.disabled = 0 AND (a.share_expires_at IS NULL OR a.share_expires_at > ?)
     ORDER BY a.updated_at DESC LIMIT 200`).all(now());
   res.json({
     appName: config.appName,
@@ -97,9 +100,14 @@ r.get('/albums/:token', (req, res) => {
 r.post('/albums/:token/unlock', unlockLimiter, async (req, res) => {
   const a = loadShare(req.params.token);
   if (!a.share_password_hash) return res.json({ ok: true });
-  if (!(await verifyPassword(req.body?.password, a.share_password_hash))) throw httpError(401, 'Incorrect password', { needPassword: true });
-  res.cookie(cookieName(a), unlockValue(a), {
-    httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, maxAge: 7 * 86400000, path: '/api/public/',
+  throttleOrThrow(req, res, 'share', a.id);
+  if (!(await verifyPassword(req.body?.password, a.share_password_hash))) {
+    audit(req, 'share_unlock_failed', a.title);
+    failAndThrow(req, res, 'share', a.id, 401, 'Incorrect password', { needPassword: true });
+  }
+  recordSuccess(req, 'share', a.id);
+  res.cookie(cookieName(a), unlockValue(a, now() + UNLOCK_MS), {
+    httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, maxAge: UNLOCK_MS, path: '/api/public/',
   });
   res.json({ ok: true });
 });
@@ -115,7 +123,7 @@ r.get('/albums/:token/photos/:id/img/:variant', async (req, res) => {
   requireUnlocked(req, a);
   if (req.params.variant === 'base') throw httpError(404, 'Not found');
   const p = sharedPhoto(a, req.params.id);
-  await sendDerivative(req, res, p, req.params.variant, a.share_password_hash ? 'private, max-age=86400' : 'public, max-age=86400');
+  await sendDerivative(req, res, p, req.params.variant, a.share_password_hash ? 'private, max-age=3600' : 'public, max-age=3600');
 });
 
 r.get('/albums/:token/photos/:id/video', async (req, res) => {
@@ -128,7 +136,7 @@ r.get('/albums/:token/photos/:id/live', async (req, res) => {
   const a = loadShare(req.params.token);
   requireUnlocked(req, a);
   const p = sharedPhoto(a, req.params.id);
-  const clip = p.live_video_id && db.prepare('SELECT * FROM photos WHERE id = ? AND live_photo_id = ? AND deleted_at IS NULL').get(p.live_video_id, p.id);
+  const clip = p.live_video_id && db.prepare('SELECT * FROM photos WHERE id = ? AND live_photo_id = ? AND deleted_at IS NULL AND locked = 0').get(p.live_video_id, p.id);
   if (!clip) throw httpError(404, 'Not a Live Photo');
   await sendVideo(req, res, clip, { compat: req.query.compat === '1' });
 });
@@ -138,6 +146,8 @@ r.get('/albums/:token/photos/:id/original', async (req, res) => {
   requireUnlocked(req, a);
   if (!a.allow_download) throw httpError(403, 'Downloads are disabled for this album');
   const p = sharedPhoto(a, req.params.id);
+  // Hidden location or edits: send the edited photo without metadata instead of the raw file.
+  if (!shareMeta(a).location || p.edits) return sendCleanOriginal(res, { ...p, filename: downloadName(a, p) }, { stripLocation: !shareMeta(a).location });
   await sendOriginal(res, { ...p, filename: downloadName(a, p) });
 });
 

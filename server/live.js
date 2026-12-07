@@ -18,13 +18,14 @@ export function pairLive(row) {
   if (row.media_type === 'video') {
     if (!(row.duration > 0 && row.duration <= MAX_SECONDS) || row.live_photo_id) return null;
     clip = row;
+    // Never pair across the locked folder: a locked half must not come out with an unlocked one.
     still = closest(db.prepare(`SELECT * FROM photos WHERE owner_id = ? AND media_type = 'image' AND live_video_id IS NULL
-      AND deleted_at IS NULL AND lower(filename) LIKE ? ESCAPE '\\'`).all(row.owner_id, `${escape(s)}.%`), row);
+      AND deleted_at IS NULL AND locked = ? AND lower(filename) LIKE ? ESCAPE '\\'`).all(row.owner_id, row.locked ? 1 : 0, `${escape(s)}.%`), row);
   } else {
     if (row.live_video_id) return null;
     still = row;
     clip = closest(db.prepare(`SELECT * FROM photos WHERE owner_id = ? AND media_type = 'video' AND live_photo_id IS NULL
-      AND deleted_at IS NULL AND duration > 0 AND duration <= ? AND lower(filename) LIKE ? ESCAPE '\\'`).all(row.owner_id, MAX_SECONDS, `${escape(s)}.%`), row);
+      AND deleted_at IS NULL AND locked = ? AND duration > 0 AND duration <= ? AND lower(filename) LIKE ? ESCAPE '\\'`).all(row.owner_id, row.locked ? 1 : 0, MAX_SECONDS, `${escape(s)}.%`), row);
   }
   if (!still || !clip) return null;
   link(still, clip);

@@ -3,6 +3,7 @@
 import { h, icon, toast, toastError, plural, relTime, confirmDialog, copyText, openModal } from '../ui.js';
 import { get, post, del } from '../api.js';
 import { enqueue, EXT_RE, ACCEPT_ATTR } from '../components/upload.js';
+import { withPassword } from '../security.js';
 
 function card(ic, title, sub, ...body) {
   return h('section.card', h('div.head', h('div.ico', icon(ic)), h('div.grow', h('h3', title), sub ? h('p', sub) : null)), ...body);
@@ -85,7 +86,8 @@ export async function backupView(ctx) {
       title: 'Add a phone',
       body: h('div.field', h('label', 'Device name'), name),
       actions: [{ label: 'Cancel' }, { label: 'Create app password', primary: true, onClick: async () => {
-        const r = await post('/api/auth/me/app-passwords', { name: name.value });
+        const r = await withPassword((x) => post('/api/auth/me/app-passwords', { name: name.value, ...x }));
+        if (!r) return;
         loadPasswords();
         setTimeout(() => showCredentials(r), 50);
       } }],
@@ -138,6 +140,9 @@ async function receiveShared(status) {
       await cache.delete(req);
     }
     history.replaceState(null, '', '/backup');
-    if (files.length) { toast(`Received ${plural(files.length, 'shared item')}`); await backupFiles(files, status); }
+    if (!files.length) return;
+    // Any website could post a form here, so never add shared files without asking.
+    const ok = await confirmDialog({ title: `Back up ${plural(files.length, 'shared item')}?`, message: files.slice(0, 5).map((f) => f.name).join(', ') + (files.length > 5 ? '…' : ''), confirmLabel: 'Back up' });
+    if (ok) await backupFiles(files, status);
   } catch (e) { toastError(e); }
 }

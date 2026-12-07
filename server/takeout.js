@@ -289,6 +289,8 @@ async function run(j, absRoot, tzOffset) {
           try {
             let file = m.abs;
             if (m.zipRef) {
+              // Don't let one oversized (or lying) entry fill the cache disk.
+              if (m.size > config.maxUploadBytes) throw new Error(`larger than ${config.maxUploadBytes / 1048576} MB`);
               tmp = path.join(tmpDir, `takeout-${crypto.randomBytes(6).toString('hex')}${path.extname(m.name).toLowerCase()}`);
               await pipeline(await entryStream(m.zipRef.zip, m.zipRef.entry), fs.createWriteStream(tmp));
               file = tmp;

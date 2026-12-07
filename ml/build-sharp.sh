@@ -14,7 +14,7 @@ fi
 
 # Build-only tools, outside the app's node_modules.
 TOOLS=/tmp/sharp-build
-npm install --prefix "$TOOLS" --no-audit --no-fund --no-save node-addon-api@8 node-gyp@11 >/dev/null
+npm install --prefix "$TOOLS" --no-audit --no-fund --no-save node-addon-api@8 node-gyp@12 >/dev/null
 
 cd node_modules/sharp
 PATH="$TOOLS/node_modules/.bin:$PATH" \

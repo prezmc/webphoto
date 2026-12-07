@@ -1,0 +1,421 @@
+// Security tests: two-step sign-in, recovery codes, the require-2FA policy, passkeys (with a
+// software authenticator), brute-force backoff, API-key route hardening, share and PIN limits,
+// and originals for non-owners. Starts its own server on a spare port with throwaway data.
+//   npm test
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+import sharp from 'sharp';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'webphoto-test-'));
+const port = await new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+const env = { ...process.env, STORAGE_ROOT: path.join(tmp, 'photos'), CACHE_DIR: path.join(tmp, 'cache'), DATA_DIR: path.join(tmp, 'db'),
+  PORT: String(port), HOST: '127.0.0.1', FACES: 'false', PREWARM_PREVIEWS: 'false', ML_URL: '', TRUST_PROXY: '', COOKIE_SECURE: '' };
+fs.mkdirSync(env.STORAGE_ROOT, { recursive: true });
+const server = spawn(process.execPath, ['server/index.js'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+let serverLog = '';
+server.stdout.on('data', (d) => { serverLog += d; });
+server.stderr.on('data', (d) => { serverLog += d; });
+const BASE = `http://127.0.0.1:${port}`;
+for (let i = 0; i < 80; i++) { try { if ((await fetch(`${BASE}/healthz`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 250)); }
+process.on('exit', () => { server.kill(); fs.rmSync(tmp, { recursive: true, force: true }); });
+const testJpeg = (exif) => sharp({ create: { width: 640, height: 400, channels: 3, background: { r: 200, g: 120, b: 40 } } }).withExif(exif || {}).jpeg().toBuffer();
+const rnd = () => 'P' + crypto.randomBytes(9).toString('base64url') + '9x';
+const ADMIN_PW = rnd(), USER_PW = rnd();
+let fails = 0;
+const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); if (!c) { fails++; process.exitCode = 1; } };
+
+function client(extraHeaders = {}) {
+  const jar = new Map();
+  const c = async (method, url, body, extra = {}) => {
+    const headers = { 'X-WebPhoto': '1', ...extraHeaders, ...(extra.headers || {}) };
+    const ck = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    if (ck && !extra.noCookies) headers.cookie = ck;
+    let b = body;
+    if (body !== undefined && !(body instanceof FormData)) { headers['Content-Type'] = 'application/json'; b = JSON.stringify(body); }
+    const r = await fetch((extra.base || BASE) + url, { method, headers, body: b, redirect: 'manual' });
+    for (const sc of r.headers.getSetCookie()) {
+      const [kv] = sc.split(';'); const i = kv.indexOf('=');
+      const k = kv.slice(0, i), v = kv.slice(i + 1);
+      if (/Expires=Thu, 01 Jan 1970/i.test(sc) || v === '') jar.delete(k); else jar.set(k, v);
+    }
+    const ct = r.headers.get('content-type') || '';
+    return { status: r.status, data: ct.includes('json') ? await r.json() : await r.text(), headers: r.headers };
+  };
+  c.jar = jar;
+  return c;
+}
+
+// ---- TOTP (RFC 6238) for the test's "authenticator app" ----
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function b32decode(s) { let bits = 0, val = 0; const out = []; for (const ch of s.replace(/=+$/, '')) { val = ((val << 5) | B32.indexOf(ch)) & 0xffff; bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } } return Buffer.from(out); }
+function totp(secret, offset = 0) {
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + offset));
+  const hm = crypto.createHmac('sha1', b32decode(secret)).update(msg).digest(); const o = hm[19] & 15;
+  return String((((hm[o] & 127) << 24) | (hm[o + 1] << 16) | (hm[o + 2] << 8) | hm[o + 3]) % 1e6).padStart(6, '0');
+}
+
+// ---- A software passkey (ES256, "none" attestation) ----
+const b64u = (b) => Buffer.from(b).toString('base64url');
+function cborEnc(v) {
+  const head = (major, n) => n < 24 ? Buffer.from([major << 5 | n]) : n < 256 ? Buffer.from([major << 5 | 24, n]) : Buffer.from([major << 5 | 25, n >> 8, n & 255]);
+  if (Buffer.isBuffer(v)) return Buffer.concat([head(2, v.length), v]);
+  if (typeof v === 'string') { const b = Buffer.from(v); return Buffer.concat([head(3, b.length), b]); }
+  if (typeof v === 'number') return v >= 0 ? head(0, v) : head(1, -1 - v);
+  if (v instanceof Map) return Buffer.concat([head(5, v.size), ...[...v].flatMap(([k, x]) => [cborEnc(k), cborEnc(x)])]);
+  throw new Error('cbor');
+}
+class Authenticator {
+  constructor() { this.keys = new Map(); }
+  create(opts, origin) {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const jwk = publicKey.export({ format: 'jwk' });
+    const credId = crypto.randomBytes(16);
+    this.keys.set(b64u(credId), { privateKey, counter: 0, userHandle: opts.user.id, rpId: opts.rp.id });
+    const cose = cborEnc(new Map([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x, 'base64url')], [-3, Buffer.from(jwk.y, 'base64url')]]));
+    const rpHash = crypto.createHash('sha256').update(opts.rp.id).digest();
+    const authData = Buffer.concat([rpHash, Buffer.from([0x45]), Buffer.alloc(4), Buffer.alloc(16), Buffer.from([0, 16]), credId, cose]);
+    const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: opts.challenge, origin, crossOrigin: false }));
+    const att = cborEnc(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', authData]]));
+    return { id: b64u(credId), rawId: b64u(credId), type: 'public-key', clientExtensionResults: {},
+      response: { clientDataJSON: b64u(clientData), attestationObject: b64u(att), transports: ['internal'] } };
+  }
+  get(opts, origin, { credId, uv = true, rpId } = {}) {
+    const id = credId || (opts.allowCredentials?.length ? opts.allowCredentials.map((c) => c.id).find((x) => this.keys.has(x)) : [...this.keys.keys()][0]);
+    const k = this.keys.get(id);
+    k.counter++;
+    const rpHash = crypto.createHash('sha256').update(rpId || opts.rpId).digest();
+    const cnt = Buffer.alloc(4); cnt.writeUInt32BE(k.counter);
+    const authData = Buffer.concat([rpHash, Buffer.from([uv ? 0x05 : 0x01]), cnt]);
+    const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: opts.challenge, origin, crossOrigin: false }));
+    const sig = crypto.sign('sha256', Buffer.concat([authData, crypto.createHash('sha256').update(clientData).digest()]), k.privateKey);
+    return { id, rawId: id, type: 'public-key', clientExtensionResults: {},
+      response: { clientDataJSON: b64u(clientData), authenticatorData: b64u(authData), signature: b64u(sig), userHandle: k.userHandle } };
+  }
+}
+
+// =====================================================================
+const admin = client();
+let r = await admin('POST', '/api/auth/setup', { username: 'admin', password: ADMIN_PW });
+ok(r.status === 200 && r.data.user.mfaEnabled === false, 'setup admin');
+ok(admin.jar.has('wp_session') && admin.jar.has('wp_dev'), 'session + device cookies set');
+ok((await client()('POST', '/api/auth/setup', { username: 'x2', password: ADMIN_PW })).status === 409, 'second setup refused');
+r = await admin('POST', '/api/admin/users', { username: 'alice', password: USER_PW });
+ok(r.status === 201, 'create alice');
+
+// ---- TOTP enrolment (pending secret; old setup can't silently disable) ----
+const alice = client();
+r = await alice('POST', '/api/auth/login', { username: 'alice', password: USER_PW });
+ok(r.status === 200 && r.data.user, 'alice password-only login');
+r = await alice('POST', '/api/auth/me/totp/setup');
+ok(r.status === 200 && r.data.secret, 'totp setup (fresh session, no password needed)');
+const secret = r.data.secret;
+ok((await alice('POST', '/api/auth/me/totp/enable', { code: '000000' })).status === 400, 'wrong code refused on enable');
+r = await alice('POST', '/api/auth/me/totp/enable', { code: totp(secret) });
+ok(r.status === 200 && r.data.recoveryCodes?.length === 10 && r.data.user.mfaEnabled, `totp enabled, ${r.data.recoveryCodes?.length} recovery codes`);
+const codes = r.data.recoveryCodes;
+ok(codes.every((c) => /^[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}$/.test(c)), 'recovery code format');
+// setup again must not disable the active authenticator
+await alice('POST', '/api/auth/me/totp/setup');
+ok((await alice('GET', '/api/auth/me')).data.user.totpEnabled === true, 're-running setup keeps TOTP on (M1)');
+
+// ---- Two-step sign-in ----
+const a2 = client();
+r = await a2('POST', '/api/auth/login', { username: 'alice', password: USER_PW });
+ok(r.status === 200 && r.data.mfaRequired && r.data.ticket && r.data.methods.totp && r.data.methods.recovery && !r.data.user, 'password step returns ticket, no session');
+ok(!a2.jar.has('wp_session'), 'no session cookie before the second step');
+let ticket = r.data.ticket;
+ok((await a2('GET', '/api/photos')).status === 401, 'not signed in yet');
+r = await a2('POST', '/api/auth/login/mfa', { ticket, code: '123456' });
+ok(r.status === 401, 'wrong TOTP refused');
+// Use a code from the previous step: valid, and not yet used (alice's enable used the current step).
+r = await a2('POST', '/api/auth/login/mfa', { ticket, code: totp(secret, 1) });
+ok(r.status === 200 && r.data.user?.username === 'alice', 'second step with next-window TOTP signs in');
+const used = totp(secret, 1);
+const a3 = client();
+r = await a3('POST', '/api/auth/login', { username: 'alice', password: USER_PW });
+r = await a3('POST', '/api/auth/login/mfa', { ticket: r.data.ticket, code: used });
+ok(r.status === 401, 'replayed TOTP code refused (L4)');
+// Recovery code
+const a4 = client();
+r = await a4('POST', '/api/auth/login', { username: 'alice', password: USER_PW });
+r = await a4('POST', '/api/auth/login/mfa', { ticket: r.data.ticket, recoveryCode: codes[0].toUpperCase().replace(/-/g, ' ') });
+ok(r.status === 200 && r.data.user.recoveryCodesLeft === 9, 'recovery code signs in (case/format-insensitive), 9 left');
+const a5 = client();
+r = await a5('POST', '/api/auth/login', { username: 'alice', password: USER_PW });
+r = await a5('POST', '/api/auth/login/mfa', { ticket: r.data.ticket, recoveryCode: codes[0] });
+ok(r.status === 401, 'used recovery code refused');
+ok((await a5('POST', '/api/auth/login/mfa', { ticket: 'bogus', code: '123456' })).status === 401, 'bogus ticket refused');
+// one-shot (scripts)
+r = await client()('POST', '/api/auth/login', { username: 'alice', password: USER_PW, recoveryCode: codes[1] });
+ok(r.status === 200 && r.data.user, 'one-shot password + recovery code');
+
+// ---- Recent-auth ("sudo") for sensitive changes ----
+const db = new Database(path.join(env.DATA_DIR, 'webphoto.db'));
+db.prepare('UPDATE sessions SET created_at = created_at - 3600000').run();
+r = await alice('POST', '/api/auth/me/app-passwords', { name: 'phone' });
+ok(r.status === 403 && r.data.needPassword, 'old session needs password to create app password');
+r = await alice('POST', '/api/auth/me/app-passwords', { name: 'phone', password: 'wrong-password' });
+ok(r.status === 403 && r.data.needPassword, 'wrong password refused');
+r = await alice('POST', '/api/auth/me/app-passwords', { name: 'phone', password: USER_PW });
+ok(r.status === 201 && r.data.password, 'app password created after confirming password');
+const appPw = r.data.password;
+r = await alice('POST', '/api/auth/me/recovery-codes');
+ok(r.status === 200 && r.data.recoveryCodes.length === 10, 'regenerate recovery codes (sudo still fresh)');
+r = await alice('POST', '/api/keys', { name: 'k', scope: 'full' });
+ok(r.status === 201, 'create full API key');
+const key = r.data.key;
+
+// ---- API key hardening (H1) ----
+const kc = client({ Authorization: `Bearer ${key}` });
+for (const u of ['/api/admin/users', '/API/admin/users', '/api/ADMIN/audit', '/Api/Keys', '/api//admin/users', '/api/AUTH/me/app-passwords', '/api/locked', '/API/LOCKED']) {
+  const x = await kc('GET', u, undefined, { noCookies: true });
+  ok(x.status === 403 || x.status === 404, `API key blocked from ${u} → ${x.status}`);
+}
+for (const [m, u, b] of [['POST', '/API/auth/me/app-passwords', { name: 'x' }], ['POST', '/Api/Keys', { name: 'x' }], ['POST', '/api/auth/me/totp/disable', { password: USER_PW }], ['POST', '/API/AUTH/me/passkeys/options', {}]]) {
+  const x = await kc(m, u, b, { noCookies: true });
+  ok(x.status === 403 || x.status === 404, `API key can't ${m} ${u} → ${x.status}`);
+}
+ok((await kc('GET', '/api/auth/me', undefined, { noCookies: true })).status === 200, 'API key can read /api/auth/me');
+ok((await kc('GET', '/api/photos', undefined, { noCookies: true })).status === 200, 'API key can list photos');
+
+// ---- Throttling ----
+// Login: per source, from an untrusted IP (no device cookie)
+const atk = client();
+let codesSeen = [];
+for (let i = 0; i < 6; i++) codesSeen.push((await atk('POST', '/api/auth/login', { username: 'bob-nobody', password: 'nope' + i })).status);
+ok(codesSeen.slice(0, 4).every((s) => s === 401) && codesSeen[4] === 429 && codesSeen[5] === 429, `login backoff after 5 failures: ${codesSeen.join(',')}`);
+r = await atk('POST', '/api/auth/login', { username: 'bob-nobody', password: 'x' });
+ok(r.status === 429 && +r.headers.get('retry-after') > 0, `blocked with Retry-After ${r.headers.get('retry-after')}`);
+// The real user on a trusted device (device cookie from an earlier sign-in) is not blocked by account-wide failures.
+for (let i = 0; i < 5; i++) await atk('POST', '/api/auth/login', { username: 'admin', password: 'wrong' + i });
+ok((await atk('POST', '/api/auth/login', { username: 'admin', password: ADMIN_PW })).status === 429, 'attacker source blocked for admin (even with right password)');
+r = await admin('POST', '/api/auth/login', { username: 'admin', password: ADMIN_PW });
+ok(r.status === 200, 'admin on its known device still signs in (no lockout DoS)');
+// Account-wide counter for untrusted sources (simulate a distributed attack in the DB)
+db.prepare("INSERT OR REPLACE INTO auth_throttle (scope, account, source, fails, first_at, last_at, locked_until) VALUES ('login', 'alice', '*', 40, ?, ?, ?)").run(Date.now(), Date.now(), Date.now() + 600000);
+ok((await client()('POST', '/api/auth/login', { username: 'alice', password: USER_PW })).status === 429, 'account-wide block applies to a new, untrusted browser');
+r = await a4('POST', '/api/auth/login', { username: 'alice', password: USER_PW });
+ok(r.status === 200 && r.data.mfaRequired, 'alice on a known device unaffected by account-wide block');
+db.prepare("DELETE FROM auth_throttle WHERE account = 'alice'").run();
+// MFA step throttling
+const m1 = client();
+r = await m1('POST', '/api/auth/login', { username: 'alice', password: USER_PW });
+ticket = r.data.ticket;
+const mf = [];
+for (let i = 0; i < 6; i++) mf.push((await m1('POST', '/api/auth/login/mfa', { ticket, code: String(100000 + i) })).status);
+ok(mf[4] === 429 && mf[5] === 429, `two-step code backoff: ${mf.join(',')}`);
+r = await m1('POST', '/api/auth/login/mfa', { ticket, code: totp(secret) });
+ok(r.status === 429 || r.status === 401, 'blocked even with a correct code');
+// Admin security view + unblock
+r = await admin('GET', '/api/admin/security');
+ok(r.status === 200 && r.data.throttle.some((t) => t.blockedUntil && t.account === 'bob-nobody'), `admin sees blocked entries (${r.data.throttle.length})`);
+ok(r.data.recent.some((e) => e.action === 'auth_blocked') && r.data.recent.some((e) => e.action === 'login_failed'), 'audit has login_failed + auth_blocked');
+ok(r.data.network.yourIp === '127.0.0.1' && r.data.network.trustProxy === false, 'network panel reports IP and TRUST_PROXY');
+const bobKey = r.data.throttle.find((t) => t.account === 'bob-nobody').key;
+ok((await admin('DELETE', `/api/admin/security/throttle/${bobKey}`)).data.cleared === 1, 'admin unblocks one entry');
+ok((await atk('POST', '/api/auth/login', { username: 'bob-nobody', password: 'x' })).status === 401, 'unblocked source can try again');
+await admin('DELETE', '/api/admin/security/throttle');
+
+// WebDAV app password throttling
+const dav = (u, p) => fetch(`${BASE}/dav/`, { method: 'PROPFIND', headers: { Depth: '0', Authorization: 'Basic ' + Buffer.from(`${u}:${p}`).toString('base64') } });
+const ds = [];
+for (let i = 0; i < 11; i++) ds.push((await dav('alice', 'bad' + i)).status);
+ok(ds.slice(0, 9).every((s) => s === 401) && ds[10] === 429, `WebDAV backoff: ${ds.join(',')}`);
+await admin('DELETE', '/api/admin/security/throttle');
+ok((await dav('alice', appPw)).status === 207, 'WebDAV works with the app password');
+
+// API key throttling (per IP)
+const ks = [];
+for (let i = 0; i < 11; i++) ks.push((await fetch(`${BASE}/api/photos`, { headers: { Authorization: `Bearer wpk_bogus${i}` } })).status);
+ok(ks[0] === 401 && ks[10] === 429, `invalid API key backoff: ${ks.join(',')}`);
+await admin('DELETE', '/api/admin/security/throttle');
+
+// Locked-folder PIN
+await alice('POST', '/api/auth/me/recovery-codes'); // keep sudo fresh
+ok((await alice('POST', '/api/locked/pin', { pin: '4821', password: USER_PW })).status === 200, 'set PIN');
+await alice('POST', '/api/locked/lock');
+const ps = [];
+for (let i = 0; i < 6; i++) ps.push((await alice('POST', '/api/locked/unlock', { pin: String(1000 + i) })).status);
+ok(ps[4] === 429 && ps[5] === 429, `PIN backoff: ${ps.join(',')}`);
+ok((await alice('POST', '/api/locked/unlock', { pin: '4821' })).status === 429, 'correct PIN refused while blocked');
+await admin('DELETE', '/api/admin/security/throttle');
+ok((await alice('POST', '/api/locked/unlock', { pin: '4821' })).status === 200, 'correct PIN after unblock');
+
+// Share password
+const fd = new FormData();
+fd.append('name', 'dog.jpg'); fd.append('file', new Blob([await testJpeg()]), 'dog.jpg');
+const up = await alice('POST', '/api/photos/upload', fd);
+ok(up.status === 201, 'upload photo');
+const album = (await alice('POST', '/api/albums', { title: 'Trip', photoIds: [up.data.photo.id] })).data.album;
+r = await alice('PUT', `/api/albums/${album.id}/sharing`, { visibility: 'link', password: 'letmein', shareMeta: { location: false } });
+if (r.status === 404) r = await alice('PATCH', `/api/albums/${album.id}/sharing`, { visibility: 'link', password: 'letmein' });
+const token = r.data.album?.share?.token || r.data.album?.shareToken || r.data.share?.token || r.data.album?.token;
+ok(r.status === 200 && token, `album shared with password (${r.status})`);
+const anon = client();
+const ss = [];
+for (let i = 0; i < 11; i++) ss.push((await anon('POST', `/api/public/albums/${token}/unlock`, { password: 'guess' + i })).status);
+ok(ss[0] === 401 && ss[10] === 429, `share password backoff: ${ss.join(',')}`);
+await admin('DELETE', '/api/admin/security/throttle');
+r = await anon('POST', `/api/public/albums/${token}/unlock`, { password: 'letmein' });
+ok(r.status === 200, 'share unlock with right password');
+const shareCookie = [...anon.jar].find(([k]) => k.startsWith('wp_share_'));
+ok(shareCookie && /^\d+\./.test(shareCookie[1]), 'share cookie carries its expiry (L7)');
+ok((await anon('GET', `/api/public/albums/${token}`)).status === 200, 'shared album readable');
+// tampered expiry
+anon.jar.set(shareCookie[0], shareCookie[1].replace(/^\d+/, String(Date.now() + 1e12)));
+ok((await anon('GET', `/api/public/albums/${token}`)).status === 401, 'tampered share cookie refused');
+anon.jar.set(shareCookie[0], shareCookie[1]);
+
+// ---- Require-2FA policy ----
+const bob = client();
+await admin('POST', '/api/admin/users', { username: 'bob', password: USER_PW });
+r = await admin('PUT', '/api/admin/security', { require2fa: true });
+ok(r.status === 400, 'admin without 2FA cannot require it');
+// give admin TOTP
+const as = (await admin('POST', '/api/auth/me/totp/setup')).data.secret;
+r = await admin('POST', '/api/auth/me/totp/enable', { code: totp(as) });
+ok(r.status === 200, 'admin TOTP on');
+r = await admin('PUT', '/api/admin/security', { require2fa: true });
+ok(r.status === 200 && r.data.require2fa, 'require 2FA turned on');
+r = await bob('POST', '/api/auth/login', { username: 'bob', password: USER_PW });
+ok(r.status === 200 && r.data.user.mfaSetupRequired, 'bob signs in, flagged mfaSetupRequired');
+r = await bob('GET', '/api/photos');
+ok(r.status === 403 && r.data.needMfaSetup, 'bob blocked from library until 2FA set up');
+ok((await bob('GET', '/api/auth/me')).status === 200, 'bob can reach /api/auth/me');
+const bs = (await bob('POST', '/api/auth/me/totp/setup')).data.secret;
+r = await bob('POST', '/api/auth/me/totp/enable', { code: totp(bs) });
+ok(r.status === 200 && !r.data.user.mfaSetupRequired, 'bob sets up TOTP');
+ok((await bob('GET', '/api/photos')).status === 200, 'bob reaches library after setup');
+// Admin reset of bob's 2FA
+const bobId = (await admin('GET', '/api/admin/users')).data.users.find((u) => u.username === 'bob').id;
+r = await admin('PATCH', `/api/admin/users/${bobId}`, { resetMfa: true });
+ok(r.status === 200 && r.data.user.mfaEnabled === false, 'admin reset removes bob\'s 2FA');
+ok((await bob('GET', '/api/auth/me')).status === 401, 'reset signs bob out');
+r = await bob('POST', '/api/auth/login', { username: 'bob', password: USER_PW });
+ok(r.status === 200 && r.data.user?.mfaSetupRequired, 'after reset: password login, must set up again');
+ok((await admin('PATCH', `/api/admin/users/${bobId}`, { resetTotp: true })).status === 200, 'legacy resetTotp still accepted');
+await admin('PUT', '/api/admin/security', { require2fa: false });
+
+// ---- Passkeys (software authenticator, http://localhost is a secure context) ----
+const ORIGIN = BASE.replace('127.0.0.1', 'localhost');
+const LH = { base: ORIGIN };
+const authn = new Authenticator();
+ok((await alice('POST', '/api/auth/me/passkeys/options', {})).data.passkeyUnavailable === true, 'passkeys refused on an IP host with a clear reason');
+r = await alice('POST', '/api/auth/me/passkeys/options', {}, LH);
+ok(r.status === 200 && r.data.options.rp.id === 'localhost' && r.data.options.authenticatorSelection.residentKey === 'required', 'registration options for rpID localhost');
+let cred = authn.create(r.data.options, ORIGIN);
+r = await alice('POST', '/api/auth/me/passkeys', { response: cred, name: 'Test key' }, LH);
+ok(r.status === 201 && r.data.passkey.name === 'Test key' && r.data.user.passkeys === 1, 'passkey registered');
+const pkId = r.data.passkey.id;
+// replaying the same registration (challenge used) fails
+ok((await alice('POST', '/api/auth/me/passkeys', { response: cred, name: 'again' }, LH)).status === 400, 'registration challenge is single-use');
+// wrong origin
+r = await alice('POST', '/api/auth/me/passkeys/options', {}, LH);
+ok((await alice('POST', '/api/auth/me/passkeys', { response: authn.create(r.data.options, 'https://evil.example'), name: 'x' }, LH)).status === 400, 'registration from a foreign origin refused');
+ok((await alice('GET', '/api/auth/me/passkeys')).data.passkeys.length === 1, 'list shows one passkey');
+ok((await alice('PATCH', `/api/auth/me/passkeys/${pkId}`, { name: 'Laptop' })).status === 200, 'rename passkey');
+// Passwordless sign-in
+const p1 = client();
+r = await p1('POST', '/api/auth/passkey/options', {}, LH);
+ok(r.status === 200 && r.data.options.userVerification === 'required' && !r.data.options.allowCredentials?.length, 'passwordless options (discoverable, UV required)');
+let assertion = authn.get(r.data.options, ORIGIN);
+r = await p1('POST', '/api/auth/passkey/verify', { response: assertion }, LH);
+ok(r.status === 200 && r.data.user?.username === 'alice', 'passwordless passkey sign-in');
+ok((await p1('POST', '/api/auth/passkey/verify', { response: assertion }, LH)).status === 401, 'replayed assertion refused');
+// without user verification → refused for passwordless
+r = await client()('POST', '/api/auth/passkey/options', {}, LH);
+ok((await client()('POST', '/api/auth/passkey/verify', { response: authn.get(r.data.options, ORIGIN, { uv: false }) }, LH)).status === 401, 'passwordless without user verification refused');
+// Passkey as second step
+const p2 = client();
+r = await p2('POST', '/api/auth/login', { username: 'alice', password: USER_PW });
+ok(r.data.methods.passkey === true, 'second-step methods include passkey');
+ticket = r.data.ticket;
+r = await p2('POST', '/api/auth/passkey/options', { ticket }, LH);
+ok(r.status === 200 && r.data.options.allowCredentials.length === 1, 'second-step options list alice\'s passkey');
+r = await p2('POST', '/api/auth/passkey/verify', { response: authn.get(r.data.options, ORIGIN, { uv: false }), ticket }, LH);
+ok(r.status === 200 && r.data.user?.username === 'alice', 'passkey as second step (UV not required)');
+// Someone else's passkey can't complete alice's ticket: register one for bob and try
+await bob('POST', '/api/auth/login', { username: 'bob', password: USER_PW });
+const bobAuthn = new Authenticator();
+r = await bob('POST', '/api/auth/me/passkeys/options', {}, LH);
+r = await bob('POST', '/api/auth/me/passkeys', { response: bobAuthn.create(r.data.options, ORIGIN), name: 'bob key' }, LH);
+ok(r.status === 201, 'bob registers a passkey');
+const p3 = client();
+r = await p3('POST', '/api/auth/login', { username: 'alice', password: USER_PW });
+r = await p3('POST', '/api/auth/passkey/options', { ticket: r.data.ticket }, LH);
+const bobAssert = bobAuthn.get({ ...r.data.options, allowCredentials: [] }, ORIGIN);
+ok((await p3('POST', '/api/auth/passkey/verify', { response: bobAssert, ticket: r.data.ticket }, LH)).status === 401, 'another user\'s passkey cannot finish alice\'s sign-in');
+// wrong RP ID in the assertion
+r = await client()('POST', '/api/auth/passkey/options', {}, LH);
+ok((await client()('POST', '/api/auth/passkey/verify', { response: authn.get(r.data.options, ORIGIN, { rpId: 'evil.example' }) }, LH)).status === 401, 'assertion for another RP ID refused');
+// Remove passkey (needs sudo when session is old)
+db.prepare('UPDATE sessions SET created_at = created_at - 3600000').run();
+ok((await alice('DELETE', `/api/auth/me/passkeys/${pkId}`)).data.needPassword === true, 'removing a passkey needs the password on an old session');
+r = await alice('DELETE', `/api/auth/me/passkeys/${pkId}`, { password: USER_PW });
+ok(r.status === 200 && r.data.user.passkeys === 0, 'passkey removed');
+r = await client()('POST', '/api/auth/passkey/options', {}, LH);
+ok((await client()('POST', '/api/auth/passkey/verify', { response: authn.get(r.data.options, ORIGIN) }, LH)).status === 401, 'removed passkey no longer signs in');
+
+// ---- Turning TOTP off with only a passkey left keeps 2FA; turning all off drops recovery codes ----
+r = await alice('POST', '/api/auth/me/totp/disable', { password: USER_PW });
+ok(r.status === 200 && r.data.user.mfaEnabled === false && r.data.user.recoveryCodesLeft === 0, 'all factors off → recovery codes dropped');
+
+// ---- Review fixes: originals for non-owners, zip entry names ----
+{
+  const withExif = await testJpeg({ IFD0: { Make: 'TestCam', Model: 'Secret' } });
+  ok(withExif.includes(Buffer.from('TestCam')), 'test photo carries EXIF');
+  const f2 = new FormData();
+  f2.append('name', 'x\\..\\..\\Startup\\evil.jpg'); f2.append('file', new Blob([withExif]), 'evil.jpg');
+  const u2 = await alice('POST', '/api/photos/upload', f2);
+  ok(u2.status === 201, 'upload photo with EXIF and a hostile name');
+  const pid = u2.data.photo.id;
+  const al = (await alice('POST', '/api/albums', { title: 'Members', photoIds: [pid] })).data.album;
+  const bobUid = (await admin('GET', '/api/admin/users')).data.users.find((u) => u.username === 'bob').id;
+  await alice('PUT', `/api/albums/${al.id}/members`, { members: [{ userId: bobUid, role: 'viewer' }] });
+  await alice('PUT', `/api/photos/${pid}/edits`, { edits: { rotate: 90 } });
+  const bobS = bob; // still signed in from the passkey section
+  ok((await bobS('GET', '/api/auth/me')).status === 200, 'bob session active');
+  ok((await bobS('GET', `/api/photos/${pid}/img/base`)).status === 404, 'album viewer cannot fetch the unedited base image (M5)');
+  ok((await alice('GET', `/api/photos/${pid}/img/base`)).status === 200, 'owner still can');
+  let orig = await fetch(`${BASE}/api/photos/${pid}/original`, { headers: { cookie: [...bobS.jar].map(([k, v]) => `${k}=${v}`).join('; ') } });
+  let buf = Buffer.from(await orig.arrayBuffer());
+  ok(orig.status === 200 && !buf.includes(Buffer.from('TestCam')) && orig.headers.get('content-type') === 'image/jpeg', 'album viewer gets a metadata-free original (M5)');
+  const meta = await sharp(buf).metadata();
+  ok(meta.width < meta.height, `viewer original has the owner's edits (rotated ${meta.width}x${meta.height})`);
+  orig = await fetch(`${BASE}/api/photos/${pid}/original`, { headers: { cookie: [...alice.jar].map(([k, v]) => `${k}=${v}`).join('; ') } });
+  buf = Buffer.from(await orig.arrayBuffer());
+  ok(buf.includes(Buffer.from('TestCam')), 'owner gets the untouched original');
+  // public share with location hidden
+  r = await alice('PUT', `/api/albums/${al.id}/sharing`, { visibility: 'link', allowDownload: true, shareMeta: { location: false, filename: true } });
+  const tk = r.data.album.shareToken;
+  orig = await fetch(`${BASE}/api/public/albums/${tk}/photos/${pid}/original`);
+  buf = Buffer.from(await orig.arrayBuffer());
+  ok(orig.status === 200 && !buf.includes(Buffer.from('TestCam')), 'public original with hidden location is stripped (M5)');
+  // zip entry names
+  const z = await fetch(`${BASE}/api/public/albums/${tk}/zip`);
+  const zb = Buffer.from(await z.arrayBuffer());
+  ok(z.status === 200 && !zb.includes(Buffer.from('../')) && !zb.includes(Buffer.from('..\\')), 'zip has no traversing entry names (L2)');
+}
+
+// ---- Admin password reset revokes app passwords and API keys (L4) ----
+const aliceId = (await admin('GET', '/api/admin/users')).data.users.find((u) => u.username === 'alice').id;
+await admin('PATCH', `/api/admin/users/${aliceId}`, { password: rnd() });
+ok((await dav('alice', appPw)).status === 401, 'admin reset revoked the app password');
+ok((await fetch(`${BASE}/api/photos`, { headers: { Authorization: `Bearer ${key}` } })).status === 401, 'admin reset revoked the API key');
+
+// ---- Misc hardening ----
+ok((await admin('GET', '/api/admin/audit?limit=-1')).data.entries.length <= 500, 'audit limit clamped');
+r = await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+ok(r.status === 403, 'CSRF header still required');
+ok((await fetch(`${BASE}/vendor/webauthn/index.js`)).status === 200, 'webauthn browser library served');
+
+console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
+if (fails) console.log(serverLog.split('\n').filter((l) => /error|warn/i.test(l)).slice(0, 20).join('\n'));
+process.exit(fails ? 1 : 0);

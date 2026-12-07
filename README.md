@@ -15,7 +15,7 @@ browsing stays fast even when the NAS is slow (or briefly offline).
 | **Sizing / export** | Download the original, or a rendered copy at full, 2048 px, 1080 px or a custom width, as JPEG, WebP, PNG or AVIF with adjustable quality. Albums and selections download as zip files. |
 | **Albums** | Create, rename, add descriptions, pick a cover, add from a picker or upload straight into an album |
 | **Sharing** | Each album can be **Private**, **Anyone with the link**, or **Public gallery**. Public galleries get a readable address like `/g/summer-trip`; "anyone with the link" albums keep an unguessable token. Visitors who aren't signed in land on the public galleries at `/`, with a **Sign in** button for the private library. If nothing is public, `/` goes straight to sign-in. Links can have a password, an expiry date and a downloads on/off switch, and can be reset. Each shared album also chooses which photo details viewers see: date taken and captions (on by default), file names, camera & settings, and location (off by default). Downloads are the original files, which keep their embedded metadata. You can also share with other users on the server as *viewer* or *contributor*. |
-| **Security** | bcrypt passwords, optional TOTP two-step sign-in (QR setup), HttpOnly SameSite session cookies stored hashed, session list with remote sign-out, rate-limited sign-in and share unlock, CSRF header check, strict CSP and Helmet headers, path-traversal guards, audit log. Public pages never expose GPS or NAS paths. |
+| **Security** | bcrypt passwords, two-step sign-in with an authenticator app or passkeys, one-time recovery codes, passwordless passkey sign-in, optional "require two-step for everyone" policy, per-account brute-force backoff on every secret (passwords, codes, PINs, share passwords, app passwords, API keys), HttpOnly SameSite session cookies stored hashed, session list with remote sign-out, CSRF header check, strict CSP and Helmet headers, path-traversal guards, audit log. See [Security](#security). |
 | **Smart search** | Local AI search: type “dog on the beach” or “snowy mountains” and get matching photos, even with no tags or captions. Runs fully offline in a separate `webphoto-ml` container using the CLIP model. Exact text matches (file name, camera, album) come first. |
 | **Formats** | JPEG, PNG, WebP, AVIF, GIF, TIFF, **HEIC/HEIF** (iPhone, decoded in-process) and **camera RAW** (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and more; embedded preview, or full decode with dcraw). Decoded sources are cached. |
 | **Video** | MP4, MOV, WebM, MKV, AVI, M4V, 3GP… Poster frames, duration, rotation and GPS from ffprobe; streaming with seeking; videos browsers can't play are converted to H.264 in the background and cached. Videos view and video search. |
@@ -32,7 +32,7 @@ browsing stays fast even when the NAS is slow (or briefly offline).
 | **Locked folder** | PIN-protected folder (bcrypt PIN, 10-minute unlock, rate limited). Locked items are hidden from the timeline, search, albums, map, memories and shares, and deleting them is permanent. |
 | **Auto-enhance** | One click picks brightness, contrast, warmth and saturation from the photo's histogram; it stays an ordinary, revertible edit |
 | **Phone backup** | WebDAV endpoint (`/dav`) with per-device app passwords for automatic background backup apps, browser backup of a folder with skip-already-uploaded, an installable PWA that accepts photos from the share sheet, and auto-import of watched NAS folders |
-| **Admin** | NAS health (online, read-only or offline, free space), cache stats and clear, user management (roles, disable, reset password or 2FA), in-place import of photos already on the NAS, audit log |
+| **Admin** | NAS health (online, read-only or offline, free space), cache stats and clear, user management (roles, disable, reset password or two-step sign-in), Security tab (two-step policy, blocked sign-in attempts, proxy/IP check), in-place import of photos already on the NAS, audit log |
 | **Look** | Clean, modern UI with light and dark themes (follows the system setting), responsive down to phone size |
 
 ## Architecture
@@ -128,9 +128,15 @@ the share's files to that user.
 
 ### HTTPS / reverse proxy
 
-Put WebPhoto behind Caddy, Traefik or nginx with TLS, then set
+Put WebPhoto behind Caddy, Traefik, nginx or Nginx Proxy Manager with TLS, then set
 `COOKIE_SECURE=true` (Secure cookies and HSTS) and `TRUST_PROXY=1`, so that
-rate limits and the audit log see real client IPs. For large uploads, raise the
+rate limits and the audit log see real client IPs. `TRUST_PROXY=1` trusts exactly
+one proxy hop; you can give the proxy's IP or subnet instead (for example
+`TRUST_PROXY=172.18.0.0/16`). Don't use `TRUST_PROXY=true` if the app's port is also
+reachable directly: clients could then fake their IP with `X-Forwarded-For`.
+**Admin → Security** shows the IP the server sees for you, and the server logs a
+warning if requests arrive through a proxy while `TRUST_PROXY` is off. HTTPS is
+also what makes passkeys work (see [Security](#security)). For large uploads, raise the
 proxy body size limit to match `MAX_UPLOAD_MB`, for example
 `client_max_body_size 2g`, and turn off request buffering for `/dav` and
 `/api/photos/upload` (nginx: `proxy_request_buffering off;`). WebDAV also needs
@@ -165,12 +171,108 @@ All settings are environment variables; see `.env.example`.
 | `MAP_TILE_URL` / `MAP_ATTRIBUTION` | OpenStreetMap | Tile server for the Places map |
 | `TRASH_DAYS` | `30` | Auto-purge of trashed photos |
 | `SESSION_DAYS` | `30` | Sliding session lifetime |
-| `COOKIE_SECURE`, `TRUST_PROXY` | `false` | Set when served over HTTPS behind a proxy |
+| `COOKIE_SECURE`, `TRUST_PROXY` | `false` | Set when served over HTTPS behind a proxy (`TRUST_PROXY=1` for one proxy hop) |
+| `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGINS` | empty (from the request) | Passkey site name and allowed origins, for apps reached under several names |
 | `APP_SECRET` | generated | Signs share-unlock cookies (stored in `/data/secret.key` otherwise) |
 | `ML_URL` | empty (off); compose sets `http://webphoto-ml:3003` | Smart-search ML service |
 | `ML_API_KEY` | empty | Shared secret with the ML service |
 | `ML_INDEX_CONCURRENCY` | `2` | Photos embedded in parallel |
 | `ML_MODEL` (ML container) | `Xenova/clip-vit-base-patch16` | CLIP model |
+
+## Security
+
+### Two-step sign-in
+
+Each user can turn it on under **Settings → Two-step verification**, with either
+or both of:
+
+* **An authenticator app** (1Password, Google Authenticator, Authy…): scan the QR
+  code and confirm one code. Codes can't be reused.
+* **Passkeys** (see below). A passkey counts as a second step too.
+
+Turning on the first method shows **ten recovery codes** once. Each signs you in
+once if your phone and passkeys are out of reach. They're stored hashed, and
+**Get new codes** replaces them. Signing in with a password then asks for a code,
+a passkey or a recovery code.
+
+Adding or removing sign-in methods, app passwords or API keys asks for your
+password again unless you signed in within the last 15 minutes. That way a stolen
+session cookie can't quietly add its own way back in.
+
+Administrators can:
+
+* **Require two-step verification for everyone** (Admin → Security). People without
+  it are asked to set it up at their next sign-in and can't reach anything else
+  until they have. API keys and WebDAV app passwords keep working. You need two-step
+  sign-in on your own account before you can turn this on.
+* **Reset two-step verification** for a user who lost their phone (Admin → Users).
+  This removes their authenticator app, passkeys and recovery codes, and signs them
+  out everywhere.
+* **Reset a user's password.** This also revokes the user's sessions, app passwords
+  and API keys.
+
+### Passkeys
+
+Under **Settings → Passkeys** you can add several passkeys (phone, laptop,
+security key), name them, see when each was last used, and remove them. A passkey
+can sign you in on its own (**Sign in with a passkey**, no username or password),
+or serve as the second step after your password.
+
+Browsers only allow passkeys on a **secure** site with a **host name**:
+
+| How you open WebPhoto | Passkeys |
+|---|---|
+| `https://photos.example.com` (e.g. via Nginx Proxy Manager) | ✅ |
+| `http://localhost:8181` on the server itself | ✅ |
+| `http://192.168.1.20:8181` or `http://photos.lan:8181` | ❌ The browser turns them off; the sign-in page and Settings say why |
+
+A passkey is tied to the host name it was created on (the "RP ID"). One created at
+`http://localhost` won't work at `https://photos.example.com`, so add passkeys once
+HTTPS is set up. If you reach the app under several names on one domain, set
+`WEBAUTHN_RP_ID` (e.g. `photos.example.com`) and list every origin in
+`WEBAUTHN_ORIGINS`. Behind a proxy, set `TRUST_PROXY` so the server sees
+`https://`. WebPhoto uses [SimpleWebAuthn](https://simplewebauthn.dev) and doesn't
+contact any outside service.
+
+### Brute-force protection
+
+Every guessable secret has a per-account backoff:
+
+* passwords
+* authenticator codes and recovery codes
+* passkey attempts
+* locked-folder PINs
+* share-link passwords
+* WebDAV app passwords
+* API keys
+
+After a few failures from one source (5 for passwords and codes), each further
+failure doubles the wait, up to 15–60 minutes. A correct attempt resets that
+source's counter.
+
+To stop an attacker from locking the real user out, a browser that has signed in
+to the account before carries a signed device cookie. That browser has its own
+counter, and is exempt from the account-wide limit, which only counts failures
+from unknown browsers and IPs. Per-IP rate limits stay in place as a backstop.
+
+**Admin → Security** shows current blocks and recent failed attempts, and lets
+you lift a block. Failures and blocks are also recorded in the audit log.
+
+### Other protections
+
+* Sessions and API keys are stored only as hashes.
+* State-changing API calls need the `X-WebPhoto` header, a CSRF guard that
+  browsers can't send cross-site.
+* API keys are refused by the admin, account-security, locked-folder and
+  key-management routes, whatever the URL's letter case.
+* Album members and public visitors get originals with the owner's edits applied
+  and no location metadata (when the share hides location). Only the owner can
+  fetch the unedited image.
+* Zip downloads strip folder names from entries.
+* ffmpeg only reads local files with known video formats, so a crafted "video"
+  can't make the server fetch URLs.
+* Files shared into the installed app from other websites are backed up only
+  after you confirm.
 
 ## Local development
 

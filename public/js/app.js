@@ -6,6 +6,7 @@ import { settingsView } from './views/settings.js';
 import { adminView } from './views/admin.js';
 import { shareView, exploreView } from './views/public.js';
 import { authView } from './views/auth.js';
+import { mfaSetupView } from './views/mfa-setup.js';
 import { mapView } from './views/map.js';
 import { peopleView, personView } from './views/people.js';
 import { lockedView } from './views/locked.js';
@@ -87,6 +88,11 @@ async function route() {
     return authView(root, app, { setup: false, onDone: async (u) => { app.user = u; try { const st = await get('/api/auth/status'); app.status.smartSearch = st.smartSearch; app.status.faces = st.faces; } catch {} navigate(sessionStorage.getItem('wp.next') || '/', { replace: true }); sessionStorage.removeItem('wp.next'); } });
   }
   if (path === '/login' || path === '/setup') return navigate('/', { replace: true });
+  // An administrator requires two-step sign-in and this account hasn't set it up yet.
+  if (app.user.mfaSetupRequired) {
+    shell = null; clear(root);
+    return mfaSetupView(root, app, { onDone: () => navigate(sessionStorage.getItem('wp.next') || '/', { replace: true }) });
+  }
 
   if (!shell) shell = buildShell();
   shell.setActive(path);

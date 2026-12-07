@@ -1,7 +1,8 @@
 import { h, icon, toast, toastError, openModal, relTime, confirmDialog, promptDialog, copyText, plural, realDate } from '../ui.js';
 import { get, post, patch, del } from '../api.js';
+import { securityCards, withPassword } from '../security.js';
 
-function card(ic, title, sub, ...body) {
+export function card(ic, title, sub, ...body) {
   return h('section.card', h('div.head', h('div.ico', icon(ic)), h('div.grow', h('h3', title), sub ? h('p', sub) : null)), ...body);
 }
 
@@ -35,46 +36,8 @@ export async function settingsView(ctx, app) {
       try { await post('/api/auth/me/password', { current: cur.value, next: nw.value }); cur.value = nw.value = nw2.value = ''; toast('Password changed'); loadSessions(); } catch (e) { toastError(e); }
     } }, 'Change password'))));
 
-  // 2FA
-  const tfaBody = h('div');
-  const drawTfa = () => {
-    tfaBody.replaceChildren(ctx.user.totpEnabled
-      ? h('div.row', h('span.badge.ok', icon('check'), 'Enabled'), h('div.spacer'), h('button.btn', { onClick: disableTfa }, 'Turn off'))
-      : h('div.row', h('span.badge', 'Off'), h('div.spacer'), h('button.btn.primary', { onClick: setupTfa }, icon('shield'), 'Set up')));
-  };
-  async function setupTfa() {
-    let data;
-    try { data = await post('/api/auth/me/totp/setup'); } catch (e) { return toastError(e); }
-    const code = h('input.input', { inputMode: 'numeric', placeholder: '123456', maxLength: 6, style: { maxWidth: '160px', letterSpacing: '.2em', fontSize: '18px' } });
-    openModal({
-      title: 'Set up two-step verification',
-      body: h('div.stack',
-        h('p.muted', { style: { margin: 0 } }, 'Scan this QR code with an authenticator app (1Password, Google Authenticator, Authy…), then enter the 6-digit code.'),
-        h('div', { style: { display: 'grid', placeItems: 'center', padding: '8px' } }, h('img', { src: data.qr, width: 200, height: 200, style: { borderRadius: '12px', background: '#fff', padding: '6px' } })),
-        h('div.muted.small', 'Or enter this key manually:'),
-        h('div.mono', { style: { wordBreak: 'break-all', padding: '10px', background: 'var(--surface-2)', borderRadius: '10px' } }, data.secret),
-        h('div.field', h('label', 'Verification code'), code)),
-      actions: [{ label: 'Cancel' }, { label: 'Verify & enable', primary: true, onClick: async () => {
-        await post('/api/auth/me/totp/enable', { code: code.value.trim() });
-        ctx.user.totpEnabled = true; app.setUser(ctx.user); drawTfa();
-        toast('Two-step verification is on');
-      } }],
-    });
-  }
-  async function disableTfa() {
-    const pw = h('input.input', { type: 'password', placeholder: 'Your password' });
-    openModal({
-      title: 'Turn off two-step verification?',
-      body: h('div.stack', h('p.muted', { style: { margin: 0 } }, 'Confirm with your password.'), pw),
-      actions: [{ label: 'Cancel' }, { label: 'Turn off', danger: true, onClick: async () => {
-        await post('/api/auth/me/totp/disable', { password: pw.value });
-        ctx.user.totpEnabled = false; app.setUser(ctx.user); drawTfa();
-        toast('Two-step verification turned off');
-      } }],
-    });
-  }
-  drawTfa();
-  wrap.append(card('shield', 'Two-step verification', 'Require a code from your authenticator app when signing in.', tfaBody));
+  // Two-step verification + passkeys
+  wrap.append(...securityCards(ctx, app, card));
 
   // Sessions
   const sessBody = h('div');
@@ -151,7 +114,8 @@ export async function settingsView(ctx, app) {
         h('div.field', h('label', 'Expiry'), exp),
         h('p.muted.small', { style: { margin: 0 } }, 'Keys act as you, but can’t reach the locked folder, administration or account settings. Read-only keys can browse and download, not change anything.')),
       actions: [{ label: 'Cancel' }, { label: 'Create key', primary: true, onClick: async () => {
-        const r = await post('/api/keys', { name: name.value, scope, expiresDays: exp.value || undefined });
+        const r = await withPassword((x) => post('/api/keys', { name: name.value, scope, expiresDays: exp.value || undefined, ...x }));
+        if (!r) return;
         loadKeys();
         showKey(r.key);
       } }],

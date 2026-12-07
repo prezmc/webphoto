@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import { config } from '../config.js';
-import { db, now, audit, httpError, setSetting } from '../db.js';
+import { db, now, audit, httpError, setSetting, getSetting } from '../db.js';
+import { throttleEntries, clearThrottle, resetIpLimits } from '../throttle.js';
+import { clearSecondFactors } from '../mfa.js';
 import { sidecarStats, sidecarModeChanged } from '../xmp.js';
-import { requireAdmin, hashPassword, validatePassword, validateUsername, publicUser } from '../auth.js';
+import { noApiKeys, requireAdmin, hashPassword, validatePassword, validateUsername, publicUser, mfaEnabled } from '../auth.js';
 import { storageHealth, checkStorage, diskUsage } from '../storage.js';
 import { cacheStats, clearCache } from '../cache.js';
 import { prewarmStats, restartPrewarm } from '../prewarm.js';
@@ -16,7 +18,7 @@ import fsp from 'node:fs/promises';
 import { smartStatus, rebuildIndex } from '../smart.js';
 
 const r = Router();
-r.use(requireAdmin);
+r.use(noApiKeys, requireAdmin);
 
 const started = Date.now();
 
@@ -135,9 +137,18 @@ r.patch('/users/:id', async (req, res) => {
     const err = validatePassword(b.password);
     if (err) throw httpError(400, err);
     db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await hashPassword(b.password), u.id);
+    // An admin reset is how a compromised account is recovered: revoke every way back in.
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
+    db.prepare('DELETE FROM app_passwords WHERE user_id = ?').run(u.id);
+    db.prepare('DELETE FROM api_keys WHERE user_id = ?').run(u.id);
+  }
+  // Reset two-step sign-in: removes the authenticator app, passkeys and recovery codes, and signs
+  // the account out everywhere, for someone who lost their phone. (Under a require-2FA policy they
+  // set it up again on their next sign-in.)
+  if (b.resetTotp || b.resetMfa) {
+    clearSecondFactors(u.id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
   }
-  if (b.resetTotp) db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = NULL WHERE id = ?').run(u.id);
   audit(req, 'user_updated', `${u.username}: ${Object.keys(b).join(', ')}`);
   res.json({ user: userRow(db.prepare('SELECT * FROM users WHERE id = ?').get(u.id)) });
 });
@@ -188,9 +199,49 @@ r.post('/takeout', (req, res) => {
 });
 r.post('/takeout/cancel', (req, res) => { cancelTakeout(); audit(req, 'takeout_cancelled'); res.json({ ok: true }); });
 
+// ---- Security: two-step policy and blocked sign-in attempts ----
+const AUTH_ACTIONS = ['login_failed', 'login_failed_2fa', 'login_failed_passkey', 'auth_blocked', 'reauth_failed', 'dav_auth_failed',
+  'share_unlock_failed', 'locked_unlock_failed', 'recovery_code_used'];
+r.get('/security', (req, res) => {
+  const users = db.prepare('SELECT * FROM users WHERE disabled = 0').all();
+  res.json({
+    require2fa: getSetting('require_2fa') === '1',
+    usersWithout2fa: users.filter((u) => !mfaEnabled(u)).map((u) => u.username),
+    throttle: throttleEntries(),
+    recent: db.prepare(`SELECT l.*, u.username FROM audit_log l LEFT JOIN users u ON u.id = l.user_id
+      WHERE l.action IN (${AUTH_ACTIONS.map(() => '?').join(',')}) ORDER BY l.id DESC LIMIT 200`).all(...AUTH_ACTIONS)
+      .map((e) => ({ id: e.id, at: e.at, user: e.username, action: e.action, detail: e.detail, ip: e.ip })),
+    network: {
+      trustProxy: config.trustProxy, cookieSecure: config.cookieSecure, yourIp: req.ip, protocol: req.protocol, host: req.hostname,
+      forwardedFor: req.get('x-forwarded-for') || null,
+      webauthnRpId: config.webauthnRpId || null, webauthnOrigins: config.webauthnOrigins,
+    },
+  });
+});
+r.put('/security', (req, res) => {
+  if (typeof req.body?.require2fa === 'boolean') {
+    const me = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    if (req.body.require2fa && !mfaEnabled(me)) throw httpError(400, 'Turn on two-step verification for your own account first');
+    setSetting('require_2fa', req.body.require2fa ? '1' : '0');
+    audit(req, 'policy_require_2fa', req.body.require2fa ? 'on' : 'off');
+  }
+  res.json({ ok: true, require2fa: getSetting('require_2fa') === '1' });
+});
+r.delete('/security/throttle/:key', (req, res) => {
+  const n = clearThrottle(req.params.key);
+  audit(req, 'auth_unblocked', n ? 'cleared' : 'not found');
+  res.json({ ok: true, cleared: n });
+});
+r.delete('/security/throttle', (req, res) => {
+  const n = db.prepare('DELETE FROM auth_throttle').run().changes;
+  resetIpLimits();
+  audit(req, 'auth_unblocked', `all (${n})`);
+  res.json({ ok: true, cleared: n });
+});
+
 r.get('/audit', (req, res) => {
   const rows = db.prepare(`SELECT l.*, u.username FROM audit_log l LEFT JOIN users u ON u.id = l.user_id ORDER BY l.id DESC LIMIT ?`)
-    .all(Math.min(500, +req.query.limit || 200));
+    .all(Math.min(500, Math.max(1, Math.floor(+req.query.limit) || 200)));
   res.json({ entries: rows.map((e) => ({ id: e.id, at: e.at, user: e.username, action: e.action, detail: e.detail, ip: e.ip })) });
 });
 

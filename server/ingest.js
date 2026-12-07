@@ -56,7 +56,8 @@ export async function ingestFile({ file, owner, name, inPlace = null, fallbackTi
   let a;
   try { a = await analyse(file, name); } catch (e) {
     if (e instanceof UnsupportedMedia) throw httpError(415, e.message);
-    throw httpError(415, `Could not read this file: ${e.message}`);
+    console.warn(`[ingest] could not read ${name}: ${e.message}`);
+    throw httpError(415, 'Could not read this file: it may be damaged or in an unsupported format');
   }
   const { meta } = a;
   let takenAt = typeof meta.takenAt === 'number' ? meta.takenAt : null;

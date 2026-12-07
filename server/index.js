@@ -7,7 +7,8 @@ import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import { config } from './config.js';
 import { db, now, HttpError } from './db.js';
-import { loadUser, csrfGuard } from './auth.js';
+import { loadUser, csrfGuard, mfaPolicyGuard } from './auth.js';
+import { pruneThrottle } from './throttle.js';
 import { checkStorage, startHealthLoop, storageHealth } from './storage.js';
 import { initCache } from './cache.js';
 import { startPrewarm } from './prewarm.js';
@@ -78,8 +79,19 @@ app.use(express.urlencoded({ extended: false, limit: '5mb' }));
 app.use(cookieParser());
 app.use(loadUser);
 
+// Behind a reverse proxy without TRUST_PROXY every visitor looks like the proxy, so rate limits
+// and sign-in throttling would lump everyone together. Say so once.
+let proxyWarned = false;
+app.use((req, _res, next) => {
+  if (!proxyWarned && !config.trustProxy && req.get('x-forwarded-for')) {
+    proxyWarned = true;
+    console.warn(`[security] Requests arrive through a proxy (X-Forwarded-For) but TRUST_PROXY is off, so every client appears as ${req.ip}. Set TRUST_PROXY (e.g. 1 for a single proxy hop) so rate limits see real client IPs.`);
+  }
+  next();
+});
+
 app.get('/healthz', (_req, res) => res.json({ ok: true, storage: storageHealth() }));
-app.use('/api', csrfGuard);
+app.use('/api', csrfGuard, mfaPolicyGuard);
 app.get('/api/storage', (req, res) => {
   const h = storageHealth();
   res.json({ online: h.online, writable: h.writable, reason: req.user ? h.reason : undefined });
@@ -101,6 +113,7 @@ app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 // Share target fallback when the service worker isn't active yet.
 app.post('/share-target', (_req, res) => res.redirect(303, '/backup'));
 app.use('/vendor/leaflet', express.static(path.join(nodeModules, 'leaflet', 'dist'), { maxAge: '7d' }));
+app.use('/vendor/webauthn', express.static(path.join(nodeModules, '@simplewebauthn', 'browser', 'esm'), { maxAge: '7d' }));
 app.use('/vendor/markercluster', express.static(path.join(nodeModules, 'leaflet.markercluster', 'dist'), { maxAge: '7d' }));
 app.use(express.static(publicDir, {
   index: false,
@@ -138,6 +151,7 @@ async function maintenance() {
       if (rows.length) { await purgePhotos(rows); console.log(`[maintenance] purged ${rows.length} trashed photos`); }
     }
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now());
+    pruneThrottle();
     db.prepare('DELETE FROM audit_log WHERE at < ?').run(now() - 180 * 86400000);
     const tmp = path.join(config.cacheDir, 'tmp');
     for (const f of await fsp.readdir(tmp)) {
