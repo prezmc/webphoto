@@ -33,6 +33,7 @@ import { nudgeGeocoder } from './geocode.js';
 import { davRouter } from './webdav.js';
 import { startFaceIndexer } from './faces.js';
 import { startWatchers } from './scanner.js';
+import { renderShell, themeFor } from './themes.js';
 
 // Allow the configured map tile host in img-src (e.g. https://tile.openstreetmap.org, or https://*.example.com for {s} subdomains).
 function tileOrigins() {
@@ -112,9 +113,9 @@ app.use(express.static(publicDir, {
     res.setHeader('Cache-Control', 'no-cache'); // revalidate via ETag so updates apply immediately
   },
 }));
-app.get('/{*splat}', (_req, res) => {
+app.get('/{*splat}', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
-  res.sendFile(path.join(publicDir, 'index.html'));
+  res.type('html').send(renderShell(publicDir, themeFor(req.user)));
 });
 
 // eslint-disable-next-line no-unused-vars

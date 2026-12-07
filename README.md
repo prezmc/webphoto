@@ -33,7 +33,7 @@ browsing stays fast even when the NAS is slow (or briefly offline).
 | **Auto-enhance** | One click picks brightness, contrast, warmth and saturation from the photo's histogram; it stays an ordinary, revertible edit |
 | **Phone backup** | WebDAV endpoint (`/dav`) with per-device app passwords for automatic background backup apps, browser backup of a folder with skip-already-uploaded, an installable PWA that accepts photos from the share sheet, and auto-import of watched NAS folders |
 | **Admin** | NAS health (online, read-only or offline, free space), cache stats and clear, user management (roles, disable, reset password or two-step sign-in), Security tab (two-step policy, blocked sign-in attempts, proxy/IP check), in-place import of photos already on the NAS, audit log |
-| **Look** | Clean, modern UI with light and dark themes (follows the system setting), responsive down to phone size |
+| **Look** | Four themes, each with light and dark modes (following the system setting) and responsive down to phone size: **Classic** (the original look, and the default), **Lumen** (quiet monochrome), **Gallery** (editorial, serif titles on warm paper) and **Darkroom** (cinematic, bigger photos on near-black). Each person picks theirs in Settings and it follows them to every device; light or dark is per device. Admins set the default theme (Admin → Overview), which visitors to public albums and galleries also see. A theme is one small stylesheet loaded only when in use, applied in the page HTML so there's no flash |
 
 ## Architecture
 

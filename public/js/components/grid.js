@@ -1,7 +1,14 @@
 // Justified photo grid with optional day grouping and multi-select.
 import { h, icon, dayKey, dayLabel, duration } from '../ui.js';
 
-const GAP = 4;
+// Spacing comes from the theme (--grid-gap, --shelf-gap, --grid-scale on <html>); read once per layout.
+let GAP = 4;
+function themeMetrics() {
+  const cs = getComputedStyle(document.documentElement);
+  const num = (k, d) => { const v = parseFloat(cs.getPropertyValue(k)); return Number.isFinite(v) ? v : d; };
+  GAP = num('--grid-gap', 4);
+  return { shelfGap: num('--shelf-gap', 24), scale: num('--grid-scale', 1) };
+}
 
 function justify(items, width, targetH) {
   const rows = [];
@@ -42,9 +49,12 @@ export class PhotoGrid {
       if (w && Math.abs(w - this.width) > 1) { cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(() => this.render()); }
     });
     this.ro.observe(this.el);
+    // A theme change can change the gaps and row height.
+    this.onLook = () => { if (this.el.isConnected) this.render(); };
+    window.addEventListener('wp:look', this.onLook);
   }
 
-  destroy() { this.dragEnd(false); this.ro.disconnect(); }
+  destroy() { this.dragEnd(false); this.ro.disconnect(); window.removeEventListener('wp:look', this.onLook); }
   set(photos) { this.photos = photos; this.render(); }
   append(more) { this.photos.push(...more); this.render(); }
   remove(ids) {
@@ -68,7 +78,8 @@ export class PhotoGrid {
     const width = this.el.clientWidth;
     if (!width) return;
     this.width = width;
-    const targetH = this.targetHeight(width);
+    const { shelfGap, scale } = themeMetrics();
+    const targetH = Math.round(this.targetHeight(width) * scale);
     const groups = [];
     if (this.grouped) {
       let cur = null;
@@ -103,7 +114,7 @@ export class PhotoGrid {
       sec.append(r);
     };
     const aspect = (p) => Math.min(4, Math.max(0.33, p.width / p.height || 1));
-    const SHELF_GAP = 24;
+    const SHELF_GAP = shelfGap;
     let shelf = null, used = 0;
     for (const g of groups) {
       const natural = g.items.reduce((s, p) => s + aspect(p) * targetH, 0) + GAP * (g.items.length - 1);

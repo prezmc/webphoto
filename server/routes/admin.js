@@ -10,6 +10,7 @@ import { cacheStats, clearCache } from '../cache.js';
 import { prewarmStats, restartPrewarm } from '../prewarm.js';
 import { startTakeout, takeoutStatus, cancelTakeout, importItem, takeoutDone, libraryHas, isHash } from '../takeout.js';
 import { createRun, updateRun, listRuns, getRun, cleanStats } from '../import-runs.js';
+import { isTheme, defaultTheme } from '../themes.js';
 import multer from 'multer';
 import path from 'node:path';
 import { requireWritable } from '../storage.js';
@@ -42,7 +43,7 @@ r.get('/status', async (req, res) => {
     media: { ...tools, videoCache: await videoCacheStats() },
     library: { ...lib, albums: db.prepare('SELECT COUNT(*) AS n FROM albums').get().n, users: db.prepare("SELECT COUNT(*) AS n FROM users WHERE role != 'library'").get().n },
     xmp: sidecarStats(),
-    settings: { maxUploadMB: config.maxUploadBytes / 1048576, trashDays: config.trashDays, sessionDays: config.sessionDays, cookieSecure: secureFor(req), cookieSecureForced: config.cookieSecure },
+    settings: { maxUploadMB: config.maxUploadBytes / 1048576, trashDays: config.trashDays, sessionDays: config.sessionDays, cookieSecure: secureFor(req), cookieSecureForced: config.cookieSecure, defaultTheme: defaultTheme() },
   });
 });
 
@@ -274,6 +275,15 @@ r.patch('/imports/:id', (req, res) => {
   const b = req.body || {};
   updateRun(run.id, { stats: cleanStats(b.stats), state: b.state, error: str(b.error, 500) });
   res.json({ ok: true });
+});
+
+// ---- Appearance: the theme for visitors, new users and anyone who hasn't picked one ----
+r.put('/appearance', (req, res) => {
+  const t = req.body?.defaultTheme;
+  if (!isTheme(t)) throw httpError(400, 'Unknown theme');
+  setSetting('default_theme', t);
+  audit(req, 'default_theme', t);
+  res.json({ ok: true, defaultTheme: defaultTheme() });
 });
 
 // ---- Security: two-step policy and blocked sign-in attempts ----

@@ -16,25 +16,33 @@ import { foldersView } from './views/folders.js';
 import { filterBar, readFilters } from './components/filters.js';
 import { pickFiles, installDropZone, onUploaded } from './components/upload.js';
 import { onImportChange, dismissImport, watchNasImport } from './import-tracker.js';
+import { applyLook, updateThemeColor } from './themes.js';
 
 const root = document.getElementById('app');
-const app = { user: null, appName: 'WebPhoto', status: {} };
+const app = { user: null, appName: 'WebPhoto', status: {}, defaultTheme: 'classic' };
 let shell = null;         // persistent layout while signed in
 let cleanups = [];
 let dropTarget = {};
 let currentCtx = null;
 
 // ---------------- Theme ----------------
+// Light/dark mode is per device (localStorage; boot.js applies it before first paint).
+// The theme ("look") is per account, on the server, which also writes it into the page HTML.
 const mq = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
-  const t = localStorage.getItem('wp.theme') || 'system';
+  let t = 'system';
+  try { t = localStorage.getItem('wp.theme') || 'system'; } catch {}
   document.documentElement.dataset.theme = t === 'system' ? (mq.matches ? 'dark' : 'light') : t;
+  updateThemeColor();
 }
-app.setTheme = (t) => { localStorage.setItem('wp.theme', t); applyTheme(); };
+app.setTheme = (t) => { try { localStorage.setItem('wp.theme', t); } catch {} applyTheme(); };
 mq.addEventListener('change', applyTheme);
 applyTheme();
+/** The theme this visitor should see: their own choice, or the site default. */
+app.look = () => app.user?.theme || app.defaultTheme || 'classic';
+app.applyLook = () => applyLook(app.look());
 
-app.setUser = (u) => { app.user = u; if (shell) shell.updateUser(); };
+app.setUser = (u) => { app.user = u; app.applyLook(); if (shell) shell.updateUser(); };
 
 // ---------------- Routing ----------------
 export function navigate(path, { replace = false } = {}) {
@@ -43,7 +51,7 @@ export function navigate(path, { replace = false } = {}) {
 }
 window.addEventListener('popstate', () => route());
 window.addEventListener('wp:navigate', (e) => navigate(e.detail));
-window.addEventListener('wp:unauthorized', () => { if (app.user) { app.user = null; shell = null; navigate('/login', { replace: true }); } });
+window.addEventListener('wp:unauthorized', () => { if (app.user) { app.user = null; shell = null; app.applyLook(); navigate('/login', { replace: true }); } });
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[data-link]');
   if (!a || e.metaKey || e.ctrlKey || e.shiftKey || a.target === '_blank') return;
@@ -86,7 +94,7 @@ async function route() {
       return navigate('/login', { replace: true });
     }
     shell = null; clear(root);
-    return authView(root, app, { setup: false, onDone: async (u) => { app.user = u; try { const st = await get('/api/auth/status'); app.status.smartSearch = st.smartSearch; app.status.faces = st.faces; library.id = st.libraryId ?? null; } catch {} navigate(sessionStorage.getItem('wp.next') || '/', { replace: true }); sessionStorage.removeItem('wp.next'); } });
+    return authView(root, app, { setup: false, onDone: async (u) => { app.user = u; app.applyLook(); try { const st = await get('/api/auth/status'); app.status.smartSearch = st.smartSearch; app.status.faces = st.faces; library.id = st.libraryId ?? null; } catch {} navigate(sessionStorage.getItem('wp.next') || '/', { replace: true }); sessionStorage.removeItem('wp.next'); } });
   }
   if (path === '/login' || path === '/setup') return navigate('/', { replace: true });
   // An administrator requires two-step sign-in and this account hasn't set it up yet.
@@ -166,7 +174,7 @@ function importIndicator() {
 
 function buildShell() {
   clear(root);
-  const navItem = (path, ic, label) => h('a.nav-item', { href: path, 'data-link': '', 'data-path': path }, icon(ic), label);
+  const navItem = (path, ic, label) => h('a.nav-item', { href: path, 'data-link': '', 'data-path': path, 'data-label': label }, icon(ic), label);
   const adminLink = navItem('/admin', 'shield', 'Admin');
   const peopleLink = navItem('/people', 'face', 'People');
   const meter = h('div.storage-meter');
@@ -203,7 +211,7 @@ function buildShell() {
     app.user.role === 'admin' && { icon: 'shield', label: 'Administration', onClick: () => navigate('/admin') },
     { icon: document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon', label: document.documentElement.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode', onClick: () => app.setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark') },
     '-',
-    { icon: 'logout', label: 'Sign out', onClick: async () => { await post('/api/auth/logout').catch(() => {}); app.user = null; shell = null; navigate('/'); } },
+    { icon: 'logout', label: 'Sign out', onClick: async () => { await post('/api/auth/logout').catch(() => {}); app.user = null; shell = null; app.applyLook(); navigate('/'); } },
   ], { header: h('div', h('div', { style: { fontWeight: 650 } }, app.user.displayName), h('div.muted.small', `@${app.user.username}`)) }));
 
   const appEl = h('div.app');
@@ -283,6 +291,8 @@ installDropZone(() => (app.user && shell ? dropTarget || null : null));
     app.user = s.user;
     library.id = s.libraryId ?? null;
     app.status = { setupRequired: s.setupRequired, smartSearch: s.smartSearch, faces: s.faces };
+    app.defaultTheme = s.defaultTheme || 'classic';
+    app.applyLook(); // normally already in place from the server-rendered page
   } catch (e) {
     root.append(h('div.empty', h('h2', 'Cannot reach the server'), h('p', e.message)));
     return;

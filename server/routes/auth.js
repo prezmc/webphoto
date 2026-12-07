@@ -9,6 +9,7 @@ import {
   createSession, destroySession, hashPassword, verifyPassword, validatePassword, validateUsername,
   publicUser, requireAuth, noApiKeys, markReauth, newTotpSecret, verifyTotp, sha256, mfaEnabled, requireRecentAuth,
 } from '../auth.js';
+import { isTheme, defaultTheme } from '../themes.js';
 import { throttleOrThrow, failAndThrow, recordSuccess, trustedDevice, ipLimiter, beginAttempt, bumpDeviceEpoch } from '../throttle.js';
 import {
   newRecoveryCodes, useRecoveryCode, recoveryCodesLeft, ensureRecoveryCodes, dropRecoveryIfNoFactors,
@@ -34,7 +35,7 @@ const loginLimiter = ipLimiter({
 const userCount = () => db.prepare("SELECT COUNT(*) AS n FROM users WHERE role != 'library'").get().n;
 
 r.get('/status', (req, res) => {
-  res.json({ appName: config.appName, version: config.version, setupRequired: userCount() === 0, user: req.user || null, libraryId: req.user ? LIB : null, smartSearch: !!req.user && smartReady(), faces: !!req.user && facesEnabled });
+  res.json({ appName: config.appName, version: config.version, setupRequired: userCount() === 0, user: req.user || null, libraryId: req.user ? LIB : null, smartSearch: !!req.user && smartReady(), faces: !!req.user && facesEnabled, defaultTheme: defaultTheme() });
 });
 
 const loginUser = (req, res, u, method) => {
@@ -177,6 +178,14 @@ r.patch('/me', (req, res) => {
   if (!name) throw httpError(400, 'Display name is required');
   db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(name, req.user.id);
   res.json({ user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) });
+});
+
+// Interface theme for this account, on every device; null goes back to the site default.
+r.put('/me/theme', (req, res) => {
+  const t = req.body?.theme ?? null;
+  if (t !== null && !isTheme(t)) throw httpError(400, 'Unknown theme');
+  db.prepare('UPDATE users SET theme = ? WHERE id = ?').run(t, req.user.id);
+  res.json({ user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)), defaultTheme: defaultTheme() });
 });
 
 r.post('/me/password', loginLimiter, async (req, res) => {

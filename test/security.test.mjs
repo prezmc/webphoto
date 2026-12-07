@@ -502,6 +502,30 @@ ok((await fetch(`${BASE}/api/photos`, { headers: { Authorization: `Bearer ${key}
   ok((await bob('PUT', '/api/admin/security/proxy', { trusted: peer })).status === 403, 'non-admin can\'t change trusted proxies');
 }
 
+// ---- Themes ----
+{
+  const dana = client();
+  await admin('POST', '/api/admin/users', { username: 'dana', password: USER_PW });
+  await dana('POST', '/api/auth/login', { username: 'dana', password: USER_PW });
+  const danaKey = (await dana('POST', '/api/keys', { name: 'script', scope: 'full' })).data.key;
+  const dk = client({ Authorization: `Bearer ${danaKey}` });
+  const look = async () => (await (await fetch(`${BASE}/explore`)).text()).match(/<html[^>]*data-look="(\w+)"/)?.[1] || 'classic';
+  ok(await look() === 'classic', 'themes: Classic is the out-of-the-box default (no theme stylesheet)');
+  ok((await dana('PUT', '/api/admin/appearance', { defaultTheme: 'gallery' })).status === 403, 'themes: non-admin can\'t set the site default');
+  ok((await admin('PUT', '/api/admin/appearance', { defaultTheme: 'nope' })).status === 400, 'themes: unknown default refused');
+  r = await admin('PUT', '/api/admin/appearance', { defaultTheme: 'gallery' });
+  ok(r.status === 200 && await look() === 'gallery', 'themes: visitors get the site default in the page HTML');
+  ok((await fetch(`${BASE}/api/auth/status`).then((x) => x.json())).defaultTheme === 'gallery', 'themes: status reports the default');
+  ok((await dana('PUT', '/api/auth/me/theme', { theme: '../x' })).status === 400, 'themes: unknown theme refused');
+  r = await dana('PUT', '/api/auth/me/theme', { theme: 'lumen' });
+  ok(r.status === 200 && r.data.user.theme === 'lumen' && (await dana('GET', '/api/auth/me')).data.user.theme === 'lumen', 'themes: own theme saved to the account');
+  ok(danaKey && (await dk('PUT', '/api/auth/me/theme', { theme: 'darkroom' }, { noCookies: true })).status === 403, 'themes: API keys can\'t change the theme');
+  r = await dana('PUT', '/api/auth/me/theme', { theme: null });
+  ok(r.status === 200 && r.data.user.theme === null, 'themes: back to the site default');
+  await admin('PUT', '/api/admin/appearance', { defaultTheme: 'classic' });
+  ok((await fetch(`${BASE}/css/themes/darkroom.css`)).status === 200, 'themes: stylesheets served');
+}
+
 // ---- Misc hardening ----
 ok((await admin('GET', '/api/admin/audit?limit=-1')).data.entries.length <= 500, 'audit limit clamped');
 r = await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });

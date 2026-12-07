@@ -37,6 +37,7 @@ export const publicUser = (u) => {
     username: u.username,
     displayName: u.display_name,
     role: u.role,
+    theme: u.theme || null,
     totpEnabled: !!u.totp_enabled,
     passkeys,
     mfaEnabled: mfa,

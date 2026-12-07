@@ -2,6 +2,8 @@ import { h, icon, toast, toastError, openModal, confirmDialog, bytes, relTime, r
 import { get, post, patch, put, del } from '../api.js';
 import { computerImport, computerImportOptions } from '../components/takeout-upload.js';
 import { watchNasImport, onImportChange } from '../import-tracker.js';
+import { THEMES } from '../themes.js';
+import { themePreview } from './settings.js';
 
 export async function adminView(ctx) {
   let tab = new URLSearchParams(location.search).get('tab') || (location.hash === '#watch' ? 'library' : 'overview');
@@ -70,6 +72,7 @@ export async function adminView(ctx) {
       h('div.grid-2', smartCard(s.smart), facesCard(s.faces)),
       mediaCard(s.media),
       xmpCard(s.xmp),
+      themeCard(s.settings.defaultTheme),
       h('section.card',
         h('div.row', icon('shield'), h('h3.grow', 'Security')),
         h('div.kv',
@@ -78,6 +81,21 @@ export async function adminView(ctx) {
           h('span.k', 'Trash retention'), h('span', `${s.settings.trashDays} days`),
           h('span.k', 'Max upload'), h('span', `${s.settings.maxUploadMB} MB per file`))),
     ));
+  }
+
+  function themeCard(current) {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    const picker = h('div.theme-picker', { role: 'radiogroup', 'aria-label': 'Default theme' }, THEMES.map((t) => h('button.theme-opt', {
+      type: 'button', role: 'radio', 'aria-checked': String(t.id === current), class: t.id === current ? 'on' : '',
+      onClick: async () => {
+        if (t.id === current) return;
+        try { await put('/api/admin/appearance', { defaultTheme: t.id }); toast(`${t.name} is now the default theme`); draw(); } catch (e) { toastError(e); }
+      },
+    }, themePreview(t, dark), h('div.tp-text', h('b', t.name)))));
+    return h('section.card',
+      h('div.row', icon('sun'), h('h3.grow', 'Default theme')),
+      h('p.muted', { style: { margin: 0 } }, 'What visitors to public albums and galleries see, and what everyone uses until they choose their own theme in Settings.'),
+      picker);
   }
 
   function xmpCard(x) {
