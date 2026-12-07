@@ -5,14 +5,14 @@ import { db, now, httpError, audit } from '../db.js';
 import { hmac, safeEqual, verifyPassword } from '../auth.js';
 import { beginAttempt, ipLimiter } from '../throttle.js';
 import { photoSummary, photoDetails, sendDerivative, sendOriginal, sendCleanOriginal, sendZip, sendVideo } from '../library.js';
-import { albumJson, shareMeta } from './albums.js';
+import { albumJson, shareMeta, ALBUM_CREATOR } from './albums.js';
 import path from 'node:path';
 import { secureFor } from '../proxy.js';
 
 const r = Router();
 const unlockLimiter = ipLimiter({ limit: 30, skipSuccessfulRequests: true, message: { error: 'Too many attempts. Try again later.' } });
 
-const ALBUM_COLS = `a.*, u.display_name AS owner_name,
+const ALBUM_COLS = `a.*, COALESCE(u.display_name, 'Shared library') AS owner_name,
   (SELECT COUNT(*) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS photo_count,
   (SELECT MIN(p.taken_at) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS first_at,
   (SELECT MAX(p.taken_at) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS last_at`;
@@ -23,8 +23,9 @@ const UNLOCK_MS = 7 * 86400000;
 const unlockValue = (a, exp) => `${exp}.${hmac(`${a.id}:${a.share_password_hash}:${exp}`)}`;
 
 function loadShare(token) {
-  const a = db.prepare(`SELECT ${ALBUM_COLS} FROM albums a JOIN users u ON u.id = a.owner_id
-    WHERE a.share_token = ? AND a.visibility IN ('link', 'public') AND u.disabled = 0`).get(String(token));
+  // Albums belong to the shared library, so they stay shared whoever made them.
+  const a = db.prepare(`SELECT ${ALBUM_COLS} FROM albums a ${ALBUM_CREATOR}
+    WHERE a.share_token = ? AND a.visibility IN ('link', 'public')`).get(String(token));
   if (!a) throw httpError(404, 'This link is invalid or sharing has been turned off');
   if (a.share_expires_at && a.share_expires_at < now()) throw httpError(410, 'This shared link has expired');
   return a;
@@ -77,8 +78,8 @@ const downloadName = (a, p, i) => (shareMeta(a).filename ? p.filename
   : `photo-${String(i ?? p.id).padStart(i == null ? 0 : 3, '0')}${path.extname(p.filename || '').toLowerCase()}`);
 
 r.get('/explore', (_req, res) => {
-  const rows = db.prepare(`SELECT ${ALBUM_COLS} FROM albums a JOIN users u ON u.id = a.owner_id
-    WHERE a.visibility = 'public' AND a.share_token IS NOT NULL AND u.disabled = 0 AND (a.share_expires_at IS NULL OR a.share_expires_at > ?)
+  const rows = db.prepare(`SELECT ${ALBUM_COLS} FROM albums a ${ALBUM_CREATOR}
+    WHERE a.visibility = 'public' AND a.share_token IS NOT NULL AND (a.share_expires_at IS NULL OR a.share_expires_at > ?)
     ORDER BY a.updated_at DESC LIMIT 200`).all(now());
   res.json({
     appName: config.appName,

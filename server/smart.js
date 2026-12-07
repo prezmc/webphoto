@@ -105,8 +105,9 @@ export async function smartSearch(userId, query, { limit = 300, minScore = 0 } =
   const { embeddings: [q] } = await ml('/embed/text', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texts: [`a photo of ${query}`] }), timeout: 15000 });
   const qv = new Float32Array(q);
   const scored = [];
-  for (const [id, { owner, vec }] of index) {
-    if (owner !== userId) continue;
+  // The caller re-checks every hit against the database (owner, locked, trash), so
+  // the in-memory owner is only a pre-filter and may lag a lock/unlock.
+  for (const [id, { vec }] of index) {
     let s = 0;
     for (let k = 0; k < qv.length; k++) s += qv[k] * vec[k];
     scored.push({ id, score: s });

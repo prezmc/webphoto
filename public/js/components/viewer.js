@@ -1,6 +1,6 @@
 // Full-screen photo viewer: navigation, zoom/pan, info panel, slideshow, actions.
 import { h, icon, clear, longDate, timeOf, bytes, toast, toastError, popover, confirmDialog, downloadUrl, realDate, relTime, duration } from '../ui.js';
-import { get as apiGet, del } from '../api.js';
+import { get as apiGet, del, canEdit } from '../api.js';
 import { get, patch, post, put } from '../api.js';
 import { exportDialog, addToAlbumDialog, tagSuggestions } from './dialogs.js';
 import { openEditor } from './editor.js';
@@ -51,7 +51,7 @@ export function openViewer(opts) {
   document.body.style.overflow = 'hidden';
 
   const cur = () => photos[index];
-  const isOwner = (p) => mode !== 'public' && (details.get(p.id)?.isOwner ?? (opts.userId == null || p.ownerId === opts.userId));
+  const isOwner = (p) => mode !== 'public' && (details.get(p.id)?.isOwner ?? (opts.userId == null || canEdit(p.ownerId, opts.userId)));
   const isVideo = (p) => p.type === 'video';
   const albumMode = () => mode === 'album' && !!opts.albumId;
   function setPanel(v) {
@@ -295,7 +295,7 @@ export function openViewer(opts) {
         ? h('a.s', { href: `https://www.openstreetmap.org/?mlat=${d.gps.lat}&mlon=${d.gps.lng}#map=15/${d.gps.lat}/${d.gps.lng}`, target: '_blank', rel: 'noopener noreferrer' }, 'Show on map')
         : h('a.s', { href: `/map?lat=${d.gps.lat}&lng=${d.gps.lng}`, 'data-link': '' }, 'Show on map'));
     }
-    if (d.ownerName && !d.isOwner) row('user', `Shared by ${d.ownerName}`);
+    if (d.ownerName) row('user', d.isOwner ? `Added by ${d.ownerName}` : `Shared by ${d.ownerName}`);
     if (d.uploadedAt) row('upload', 'Uploaded', realDate(d.uploadedAt));
     if (d.path) row('server', 'Stored on NAS', d.path);
 

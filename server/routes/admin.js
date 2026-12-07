@@ -40,7 +40,7 @@ r.get('/status', async (req, res) => {
     smart: await smartStatus(),
     faces: facesStatus(),
     media: { ...tools, videoCache: await videoCacheStats() },
-    library: { ...lib, albums: db.prepare('SELECT COUNT(*) AS n FROM albums').get().n, users: db.prepare('SELECT COUNT(*) AS n FROM users').get().n },
+    library: { ...lib, albums: db.prepare('SELECT COUNT(*) AS n FROM albums').get().n, users: db.prepare("SELECT COUNT(*) AS n FROM users WHERE role != 'library'").get().n },
     xmp: sidecarStats(),
     settings: { maxUploadMB: config.maxUploadBytes / 1048576, trashDays: config.trashDays, sessionDays: config.sessionDays, cookieSecure: secureFor(req), cookieSecureForced: config.cookieSecure },
   });
@@ -74,7 +74,7 @@ r.post('/watch', async (req, res) => {
   const rel = String(req.body?.path || '').replace(/^\/+/, '').trim();
   const ownerId = +req.body?.ownerId || req.user.id;
   const interval = Math.min(1440, Math.max(5, Math.round(+req.body?.intervalMin || 15)));
-  if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(ownerId)) throw httpError(400, 'Unknown owner');
+  if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND role != 'library'").get(ownerId)) throw httpError(400, 'Unknown owner');
   let st;
   try { st = await fsp.stat(resolveSafe(rel || '.')); } catch { throw httpError(400, 'That folder does not exist on the NAS'); }
   if (!st.isDirectory()) throw httpError(400, 'That path is not a folder');
@@ -103,12 +103,13 @@ const userRow = (u) => ({
   disabled: !!u.disabled,
   createdAt: u.created_at,
   lastLoginAt: u.last_login_at,
-  photos: db.prepare('SELECT COUNT(*) AS n FROM photos WHERE owner_id = ?').get(u.id).n,
-  bytes: db.prepare('SELECT COALESCE(SUM(size),0) AS n FROM photos WHERE owner_id = ?').get(u.id).n,
+  // Everything lives in the shared library, so count what each person added.
+  photos: db.prepare('SELECT COUNT(*) AS n FROM photos WHERE COALESCE(uploaded_by, owner_id) = ?').get(u.id).n,
+  bytes: db.prepare('SELECT COALESCE(SUM(size),0) AS n FROM photos WHERE COALESCE(uploaded_by, owner_id) = ?').get(u.id).n,
 });
 
 r.get('/users', (_req, res) => {
-  res.json({ users: db.prepare('SELECT * FROM users ORDER BY created_at').all().map(userRow) });
+  res.json({ users: db.prepare("SELECT * FROM users WHERE role != 'library' ORDER BY created_at").all().map(userRow) });
 });
 
 r.post('/users', async (req, res) => {
@@ -125,7 +126,7 @@ r.post('/users', async (req, res) => {
 const adminCount = () => db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND disabled = 0").get().n;
 
 r.patch('/users/:id', async (req, res) => {
-  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(+req.params.id);
+  const u = db.prepare("SELECT * FROM users WHERE id = ? AND role != 'library'").get(+req.params.id);
   if (!u) throw httpError(404, 'User not found');
   const b = req.body || {};
   const losingAdmin = (b.role && b.role !== 'admin' && u.role === 'admin') || (b.disabled && u.role === 'admin');
@@ -161,7 +162,7 @@ r.patch('/users/:id', async (req, res) => {
 });
 
 r.delete('/users/:id', (req, res) => {
-  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(+req.params.id);
+  const u = db.prepare("SELECT * FROM users WHERE id = ? AND role != 'library'").get(+req.params.id);
   if (!u) throw httpError(404, 'User not found');
   if (u.id === req.user.id) throw httpError(400, 'You cannot delete your own account');
   if (u.role === 'admin' && adminCount() <= 1) throw httpError(400, 'At least one active administrator is required');
@@ -173,7 +174,7 @@ r.delete('/users/:id', (req, res) => {
 r.get('/scan', (_req, res) => res.json({ job: scanStatus() }));
 r.post('/scan', (req, res) => {
   const ownerId = +req.body?.ownerId || req.user.id;
-  if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(ownerId)) throw httpError(400, 'Unknown owner');
+  if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND role != 'library'").get(ownerId)) throw httpError(400, 'Unknown owner');
   if (!storageHealth().online) throw httpError(503, 'Storage is offline');
   try {
     const job = startScan({ relPath: String(req.body?.path || '').replace(/^\/+/, ''), ownerId });
@@ -189,7 +190,7 @@ r.get('/takeout', (_req, res) => res.json({ job: takeoutStatus() }));
 r.post('/takeout', (req, res) => {
   const b = req.body || {};
   const ownerId = +b.ownerId || req.user.id;
-  if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(ownerId)) throw httpError(400, 'Unknown owner');
+  if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND role != 'library'").get(ownerId)) throw httpError(400, 'Unknown owner');
   if (!storageHealth().online) throw httpError(503, 'Storage is offline');
   if (!storageHealth().writable) throw httpError(503, 'Storage is read-only; imported photos are copied onto the share');
   try {
@@ -213,7 +214,7 @@ r.post('/takeout/cancel', (req, res) => { cancelTakeout(); audit(req, 'takeout_c
 const takeoutUpload = multer({ dest: path.join(config.cacheDir, 'tmp'), limits: { fileSize: config.maxUploadBytes, files: 1, fields: 5, fieldSize: 64 * 1024 } });
 const uploadSource = (s) => `upload:${String(s || '').slice(0, 1000)}`;
 function takeoutOwner(id, req) {
-  const owner = db.prepare('SELECT id, username FROM users WHERE id = ?').get(+id || req.user.id);
+  const owner = db.prepare("SELECT id, username FROM users WHERE id = ? AND role != 'library'").get(+id || req.user.id);
   if (!owner) throw httpError(400, 'Unknown owner');
   return owner;
 }

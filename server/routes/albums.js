@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { db, now, newId, audit, httpError } from '../db.js';
 import { requireAuth, hashPassword } from '../auth.js';
 import { photoSummary, getViewablePhoto, sendZip } from '../library.js';
+import { LIB } from '../shared-library.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -10,7 +11,8 @@ r.use(requireAuth);
 export function albumAccess(albumId, user) {
   const album = db.prepare('SELECT * FROM albums WHERE id = ?').get(albumId);
   if (!album) return null;
-  if (album.owner_id === user.id) return { album, role: 'owner' };
+  // Shared-library albums belong to everyone.
+  if (album.owner_id === LIB || album.owner_id === user.id) return { album, role: 'owner' };
   const m = db.prepare('SELECT role FROM album_members WHERE album_id = ? AND user_id = ?').get(albumId, user.id);
   return m ? { album, role: m.role } : null;
 }
@@ -21,7 +23,7 @@ function requireAlbum(id, user, roles = ['owner', 'contributor', 'viewer']) {
   return acc;
 }
 
-const ALBUM_COLS = `a.*, u.display_name AS owner_name,
+const ALBUM_COLS = `a.*, COALESCE(u.display_name, 'Shared library') AS owner_name,
   (SELECT COUNT(*) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS photo_count,
   (SELECT MIN(p.taken_at) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS first_at,
   (SELECT MAX(p.taken_at) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS last_at`;
@@ -101,14 +103,16 @@ export function syncSlug(id) {
 // Back-fill slugs for public albums created before slugs existed.
 for (const { id } of db.prepare("SELECT id FROM albums WHERE visibility = 'public' AND slug IS NULL").all()) syncSlug(id);
 
-const loadAlbumRow = (id) => db.prepare(`SELECT ${ALBUM_COLS} FROM albums a JOIN users u ON u.id = a.owner_id WHERE a.id = ?`).get(id);
+/** Join for ALBUM_COLS: the person who made the album (its owner, for albums from before the shared library). */
+export const ALBUM_CREATOR = 'LEFT JOIN users u ON u.id = COALESCE(a.created_by, a.owner_id)';
+const loadAlbumRow = (id) => db.prepare(`SELECT ${ALBUM_COLS} FROM albums a ${ALBUM_CREATOR} WHERE a.id = ?`).get(id);
 
 r.get('/', (req, res) => {
-  const rows = db.prepare(`SELECT ${ALBUM_COLS}, CASE WHEN a.owner_id = ? THEN 'owner' ELSE m.role END AS my_role
-    FROM albums a JOIN users u ON u.id = a.owner_id
+  const rows = db.prepare(`SELECT ${ALBUM_COLS}, CASE WHEN a.owner_id IN (?, ?) THEN 'owner' ELSE m.role END AS my_role
+    FROM albums a ${ALBUM_CREATOR}
     LEFT JOIN album_members m ON m.album_id = a.id AND m.user_id = ?
-    WHERE a.owner_id = ? OR m.user_id IS NOT NULL
-    ORDER BY a.updated_at DESC`).all(req.user.id, req.user.id, req.user.id);
+    WHERE a.owner_id IN (?, ?) OR m.user_id IS NOT NULL
+    ORDER BY a.updated_at DESC`).all(LIB, req.user.id, req.user.id, LIB, req.user.id);
   res.json({ albums: rows.map((a) => albumJson(a, a.my_role)) });
 });
 
@@ -117,8 +121,8 @@ r.post('/', (req, res) => {
   if (!title) throw httpError(400, 'Album title is required');
   const id = newId();
   const t = now();
-  db.prepare('INSERT INTO albums (id, owner_id, title, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, req.user.id, title, req.body?.description ? String(req.body.description).slice(0, 2000) : null, t, t);
+  db.prepare('INSERT INTO albums (id, owner_id, created_by, title, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, LIB, req.user.id, title, req.body?.description ? String(req.body.description).slice(0, 2000) : null, t, t);
   addPhotos(id, req.user, req.body?.photoIds);
   audit(req, 'album_created', title);
   res.status(201).json({ album: albumJson(loadAlbumRow(id), 'owner') });
@@ -130,7 +134,7 @@ function addPhotos(albumId, user, ids) {
   const own = db.prepare('SELECT id FROM photos WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0');
   let n = 0;
   db.transaction(() => {
-    for (const pid of ids.slice(0, 5000)) if (own.get(String(pid), user.id)) n += ins.run(albumId, String(pid), user.id, now()).changes;
+    for (const pid of ids.slice(0, 5000)) if (own.get(String(pid), LIB)) n += ins.run(albumId, String(pid), user.id, now()).changes;
   })();
   db.prepare('UPDATE albums SET updated_at = ? WHERE id = ?').run(now(), albumId);
   return n;

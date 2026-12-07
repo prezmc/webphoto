@@ -4,6 +4,7 @@ import { db, audit, httpError } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { photoSummary } from '../library.js';
 import { findDuplicates, resolveGroup, dismissGroup, hashProgress } from '../duplicates.js';
+import { LIB } from '../shared-library.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -22,7 +23,7 @@ function suggest(rows) {
 r.get('/', (req, res) => {
   const get = db.prepare('SELECT * FROM photos WHERE id = ?');
   const albums = db.prepare('SELECT COUNT(*) AS n FROM album_photos WHERE photo_id = ?');
-  const groups = findDuplicates(req.user.id).map((g) => {
+  const groups = findDuplicates(LIB).map((g) => {
     const rows = g.ids.map((id) => get.get(id));
     return {
       kind: g.kind,
@@ -33,7 +34,7 @@ r.get('/', (req, res) => {
       })),
     };
   }).sort((a, b) => (a.kind === b.kind ? b.photos[0].takenAt - a.photos[0].takenAt : a.kind === 'duplicate' ? -1 : 1));
-  res.json({ groups, progress: hashProgress(req.user.id) });
+  res.json({ groups, progress: hashProgress(LIB) });
 });
 
 r.post('/resolve', (req, res) => {
@@ -43,7 +44,7 @@ r.post('/resolve', (req, res) => {
     const keep = String(g?.keep || '');
     const ids = Array.isArray(g?.trash) ? g.trash.map(String).slice(0, 100) : [];
     if (!keep || !ids.length) continue;
-    trashed += resolveGroup(req.user.id, keep, ids);
+    trashed += resolveGroup(LIB, keep, ids);
   }
   if (!trashed && !items.length) throw httpError(400, 'Nothing to resolve');
   audit(req, 'duplicates_resolved', `${trashed} moved to trash`);
@@ -54,8 +55,8 @@ r.post('/dismiss', (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(String))].slice(0, 100) : [];
   if (ids.length < 2) throw httpError(400, 'Need at least two photos');
   const own = db.prepare('SELECT 1 FROM photos WHERE id = ? AND owner_id = ?');
-  if (!ids.every((id) => own.get(id, req.user.id))) throw httpError(404, 'Photo not found');
-  dismissGroup(req.user.id, ids);
+  if (!ids.every((id) => own.get(id, LIB))) throw httpError(404, 'Photo not found');
+  dismissGroup(LIB, ids);
   res.json({ ok: true });
 });
 

@@ -14,6 +14,7 @@ import { forgetFaces } from './faces.js';
 import { isWebPlayable } from './media.js';
 import { ensureTranscode, dropTranscode } from './video.js';
 import { removeSidecar } from './xmp.js';
+import { LIB } from './shared-library.js';
 
 export function photoSummary(p) {
   const e = parseEdits(p.edits);
@@ -68,11 +69,11 @@ export function photoDetails(p, { publicView = false } = {}) {
   return out;
 }
 
-/** Photo visible to user: owner, or member of an album containing it. */
+/** Photo visible to user: the shared library, their own locked ones, or in an album shared with them. */
 export function getViewablePhoto(id, user) {
   const p = db.prepare(`
     SELECT p.* FROM photos p WHERE p.id = ? AND (
-      p.owner_id = ? OR (p.deleted_at IS NULL AND p.locked = 0 AND EXISTS (
+      p.owner_id = ? OR p.owner_id = ${LIB} OR (p.deleted_at IS NULL AND p.locked = 0 AND EXISTS (
         SELECT 1 FROM album_photos ap
         JOIN albums a ON a.id = ap.album_id
         LEFT JOIN album_members m ON m.album_id = a.id AND m.user_id = ?
@@ -82,8 +83,9 @@ export function getViewablePhoto(id, user) {
   return p;
 }
 
+/** A photo this user may change: anything in the shared library, or their own locked one. */
 export function getOwnedPhoto(id, user) {
-  const p = db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id = ?').get(id, user.id);
+  const p = db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id IN (?, ?)').get(id, LIB, user.id);
   if (!p || (p.locked && !user.unlocked)) throw httpError(404, 'Photo not found');
   return p;
 }
@@ -96,8 +98,12 @@ export function lockPhotos(ids, ownerId, lock) {
   let n = 0;
   db.transaction(() => {
     for (const id of ids) {
-      const ch = db.prepare('UPDATE photos SET locked = ?, favorite = CASE WHEN ? THEN 0 ELSE favorite END WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked != ?')
-        .run(lock ? 1 : 0, lock ? 1 : 0, id, ownerId, lock ? 1 : 0).changes;
+      // Locking takes a shared photo into this person's own locked folder; unlocking gives it back.
+      const ch = lock
+        ? db.prepare('UPDATE photos SET locked = 1, favorite = 0, owner_id = ? WHERE id = ? AND owner_id IN (?, ?) AND deleted_at IS NULL AND locked = 0')
+          .run(ownerId, id, LIB, ownerId).changes
+        : db.prepare('UPDATE photos SET locked = 0, owner_id = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 1')
+          .run(LIB, id, ownerId).changes;
       if (!ch) continue;
       n++;
       if (lock) {

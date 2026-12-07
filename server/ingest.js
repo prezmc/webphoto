@@ -14,6 +14,7 @@ import { dhash } from './duplicates.js';
 import { pairLive } from './live.js';
 import { nudgeGeocoder } from './geocode.js';
 import { readSidecar } from './xmp.js';
+import { LIB } from './shared-library.js';
 
 export class UnsupportedMedia extends Error {}
 
@@ -50,7 +51,8 @@ export async function analyse(file, name) {
  */
 export async function ingestFile({ file, owner, name, inPlace = null, fallbackTime, tzOffset = 0, size }) {
   const hash = await hashFile(file);
-  const dup = db.prepare('SELECT * FROM photos WHERE owner_id = ? AND hash = ? AND deleted_at IS NULL').get(owner.id, hash);
+  // Everything goes into the shared library; owner is who added it (and whose folder it's filed in).
+  const dup = db.prepare('SELECT * FROM photos WHERE owner_id = ? AND hash = ? AND deleted_at IS NULL').get(LIB, hash);
   if (dup) return { row: dup, duplicate: true };
 
   let a;
@@ -68,11 +70,11 @@ export async function ingestFile({ file, owner, name, inPlace = null, fallbackTi
   const relPath = inPlace || await storeOriginal(file, owner.username, takenAt, name);
   const id = newId();
   db.prepare(`INSERT INTO photos (id, owner_id, rel_path, managed, filename, mime, size, width, height, hash, taken_at, uploaded_at,
-    camera_make, camera_model, lens, iso, exposure, aperture, focal_length, gps_lat, gps_lng, media_type, duration, video_codec)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-    id, owner.id, relPath, inPlace ? 0 : 1, path.basename(name), meta.mime, size, meta.width, meta.height, hash, takenAt, now(),
+    camera_make, camera_model, lens, iso, exposure, aperture, focal_length, gps_lat, gps_lng, media_type, duration, video_codec, uploaded_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    id, LIB, relPath, inPlace ? 0 : 1, path.basename(name), meta.mime, size, meta.width, meta.height, hash, takenAt, now(),
     meta.cameraMake ?? null, meta.cameraModel ?? null, meta.lens ?? null, meta.iso ?? null, meta.exposure ?? null, meta.aperture ?? null,
-    meta.focalLength ?? null, meta.gpsLat ?? null, meta.gpsLng ?? null, meta.mediaType, meta.duration ?? null, meta.codec ?? null,
+    meta.focalLength ?? null, meta.gpsLat ?? null, meta.gpsLng ?? null, meta.mediaType, meta.duration ?? null, meta.codec ?? null, owner.id,
   );
   const row = db.prepare('SELECT * FROM photos WHERE id = ?').get(id);
   if (a.source) await primeSource(row, a.source).catch(() => {});
@@ -80,7 +82,7 @@ export async function ingestFile({ file, owner, name, inPlace = null, fallbackTi
   if (meta.mediaType === 'image') {
     try { row.dhash = await dhash(a.thumb); db.prepare('UPDATE photos SET dhash = ? WHERE id = ?').run(row.dhash, id); } catch {}
   }
-  if (inPlace) await adoptSidecar(row, owner.id).catch(() => {});
+  if (inPlace) await adoptSidecar(row, LIB).catch(() => {});
   const paired = pairLive(row);
   nudgeGeocoder();
   prewarm(row.id);

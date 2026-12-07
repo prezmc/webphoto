@@ -15,6 +15,7 @@ import {
   newTicket, getTicket, ticketFailed, consumeTicket,
   registrationOptions, verifyRegistration, authenticationOptions, verifyAuthentication, passkeyJson,
 } from '../mfa.js';
+import { LIB } from '../shared-library.js';
 
 const r = Router();
 // Per-IP backstop against guessing across many accounts. The main protection is the per-account
@@ -30,10 +31,10 @@ const loginLimiter = ipLimiter({
   message: { error: 'Too many sign-in attempts from your network. Try again in a few minutes.' },
 });
 
-const userCount = () => db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+const userCount = () => db.prepare("SELECT COUNT(*) AS n FROM users WHERE role != 'library'").get().n;
 
 r.get('/status', (req, res) => {
-  res.json({ appName: config.appName, version: config.version, setupRequired: userCount() === 0, user: req.user || null, smartSearch: !!req.user && smartReady(), faces: !!req.user && facesEnabled });
+  res.json({ appName: config.appName, version: config.version, setupRequired: userCount() === 0, user: req.user || null, libraryId: req.user ? LIB : null, smartSearch: !!req.user && smartReady(), faces: !!req.user && facesEnabled });
 });
 
 const loginUser = (req, res, u, method) => {

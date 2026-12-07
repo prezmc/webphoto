@@ -20,6 +20,7 @@ import { ingestFile } from '../ingest.js';
 import { prewarm } from '../prewarm.js';
 import { clipsOf } from '../live.js';
 import { tagsOf } from './tags.js';
+import { LIB, canEdit } from '../shared-library.js';
 
 const upload = multer({
   dest: path.join(config.cacheDir, 'tmp'),
@@ -75,10 +76,11 @@ r.get('/', async (req, res) => {
   const view = String(req.query.view || 'library');
   const q = String(req.query.q || '').trim().slice(0, 100);
   const limit = Math.min(500, Math.max(1, +req.query.limit || 200));
+  // The shared library, or (locked view) this person's own locked folder.
   const where = ['owner_id = ?', 'live_photo_id IS NULL'];
-  const params = [req.user.id];
+  const params = [view === 'locked' ? req.user.id : LIB];
   const fWhere = [], fParams = [];
-  const hasFilters = applyFilters(req.query, req.user.id, fWhere, fParams);
+  const hasFilters = applyFilters(req.query, LIB, fWhere, fParams);
 
   if (view === 'locked') {
     requireUnlocked(req);
@@ -104,7 +106,7 @@ r.get('/', async (req, res) => {
       OR id IN (SELECT f.photo_id FROM faces f JOIN people pe ON pe.id = f.person_id WHERE pe.owner_id = ? AND pe.name LIKE ? ESCAPE '\\')
       OR id IN (SELECT pt.photo_id FROM photo_tags pt JOIN tags t ON t.id = pt.tag_id WHERE t.owner_id = ? AND t.name LIKE ? ESCAPE '\\')
       OR (? = 1 AND media_type = 'video'))`);
-    params.push(like, like, like, like, like, like, like, like, q, req.user.id, like, req.user.id, like, req.user.id, like, /^videos?$/i.test(q) ? 1 : 0);
+    params.push(like, like, like, like, like, like, like, like, q, LIB, like, LIB, like, LIB, like, /^videos?$/i.test(q) ? 1 : 0);
   }
   where.push(...fWhere); params.push(...fParams);
   // Order: newest or oldest taken first, or most recently added (uploaded / imported).
@@ -123,7 +125,7 @@ r.get('/', async (req, res) => {
     const exact = db.prepare(`SELECT * FROM photos WHERE ${where.join(' AND ')} ORDER BY taken_at DESC, id DESC LIMIT 500`).all(...params);
     let ranked = null;
     // With exact text hits (e.g. a camera name), only add strong visual matches.
-    try { ranked = await smartSearch(req.user.id, q, { minScore: exact.length ? 0.26 : 0 }); } catch (e) { console.warn('[smart] search failed:', e.message); }
+    try { ranked = await smartSearch(LIB, q, { minScore: exact.length ? 0.26 : 0 }); } catch (e) { console.warn('[smart] search failed:', e.message); }
     if (ranked) {
       const seen = new Set(exact.map((p) => p.id));
       const byId = db.prepare(`SELECT * FROM photos WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0 AND live_photo_id IS NULL
@@ -131,7 +133,7 @@ r.get('/', async (req, res) => {
       const similar = [];
       for (const { id, score } of ranked) {
         if (seen.has(id)) continue;
-        const p = byId.get(id, req.user.id, ...fParams);
+        const p = byId.get(id, LIB, ...fParams);
         if (p) similar.push({ ...photoSummary(p), score: +score.toFixed(3) });
       }
       return res.json({ photos: [...exact.map(photoSummary), ...similar], nextCursor: null, smart: true, exactCount: exact.length });
@@ -148,7 +150,7 @@ r.get('/', async (req, res) => {
 
 /** What the search filters can offer: tags, named people, places, cameras, years. */
 r.get('/facets', (req, res) => {
-  const u = req.user.id;
+  const u = LIB;
   const base = 'owner_id = ? AND deleted_at IS NULL AND locked = 0 AND live_photo_id IS NULL';
   res.json({
     tags: db.prepare(`SELECT t.id, t.name, COUNT(p.id) AS count FROM tags t JOIN photo_tags pt ON pt.tag_id = t.id
@@ -172,7 +174,7 @@ r.get('/folders', (req, res) => {
   const at = String(req.query.path || '').replace(/^\/+|\/+$/g, '');
   const prefix = at ? `${at}/` : '';
   const rows = db.prepare(`SELECT id, version, rel_path, taken_at FROM photos WHERE owner_id = ? AND deleted_at IS NULL AND locked = 0
-    AND live_photo_id IS NULL AND substr(rel_path, 1, ?) = ? ORDER BY taken_at DESC`).all(req.user.id, prefix.length, prefix);
+    AND live_photo_id IS NULL AND substr(rel_path, 1, ?) = ? ORDER BY taken_at DESC`).all(LIB, prefix.length, prefix);
   const folders = new Map();
   let here = 0;
   for (const p of rows) {
@@ -191,7 +193,7 @@ r.get('/stats', (req, res) => {
   const s = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(size),0) AS bytes,
     SUM(favorite) AS favorites, SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS trashed,
     SUM(CASE WHEN media_type = 'video' THEN 1 ELSE 0 END) AS videos
-    FROM photos WHERE owner_id = ? AND locked = 0`).get(req.user.id);
+    FROM photos WHERE owner_id = ? AND locked = 0`).get(LIB);
   res.json(s);
 });
 
@@ -200,7 +202,7 @@ r.get('/geo', (req, res) => {
   const rows = db.prepare(`SELECT id, gps_lat, gps_lng, version, taken_at FROM photos
     WHERE owner_id = ? AND deleted_at IS NULL AND locked = 0 AND archived = 0 AND live_photo_id IS NULL AND gps_lat IS NOT NULL AND gps_lng IS NOT NULL
       AND NOT (gps_lat = 0 AND gps_lng = 0)
-    ORDER BY taken_at DESC`).all(req.user.id);
+    ORDER BY taken_at DESC`).all(LIB);
   res.json({ points: rows.map((p) => [p.id, p.gps_lat, p.gps_lng, p.version, p.taken_at]) });
 });
 
@@ -208,14 +210,14 @@ r.get('/geo', (req, res) => {
 r.post('/summaries', (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, 1000) : [];
   const stmt = db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0');
-  res.json({ photos: ids.map((id) => stmt.get(id, req.user.id)).filter(Boolean).map(photoSummary) });
+  res.json({ photos: ids.map((id) => stmt.get(id, LIB)).filter(Boolean).map(photoSummary) });
 });
 
 /** Backup helpers: which of these SHA-256 hashes are already in the library? */
 r.post('/exists', (req, res) => {
   const hashes = Array.isArray(req.body?.hashes) ? req.body.hashes.filter((x) => /^[a-f0-9]{64}$/.test(x)).slice(0, 5000) : [];
   const stmt = db.prepare('SELECT 1 FROM photos WHERE owner_id = ? AND hash = ?');
-  res.json({ existing: hashes.filter((x) => stmt.get(req.user.id, x)) });
+  res.json({ existing: hashes.filter((x) => stmt.get(LIB, x)) });
 });
 
 r.post('/upload', requireWritable, upload.single('file'), async (req, res) => {
@@ -275,7 +277,7 @@ r.post('/batch', async (req, res) => {
   }
   if (action === 'delete') {
     // Trash items, or (inside the unlocked locked folder) locked items, are deleted for good.
-    const rows = [...ids, ...clips].map((id) => db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id = ? AND (deleted_at IS NOT NULL OR locked = 1)').get(id, req.user.id)).filter(Boolean);
+    const rows = [...ids, ...clips].map((id) => db.prepare('SELECT * FROM photos WHERE id = ? AND ((owner_id = ? AND deleted_at IS NOT NULL) OR (owner_id = ? AND locked = 1))').get(id, LIB, req.user.id)).filter(Boolean);
     await purgePhotos(rows);
     audit(req, 'photos_deleted', `${rows.length} photos`);
     return res.json({ ok: true, count: rows.length });
@@ -285,17 +287,17 @@ r.post('/batch', async (req, res) => {
   const stmt = db.prepare(sql);
   const run = db.transaction(() => {
     let n = 0;
-    for (const id of ids) n += (action === 'trash' ? stmt.run(now(), id, req.user.id) : stmt.run(id, req.user.id)).changes;
+    for (const id of ids) n += (action === 'trash' ? stmt.run(now(), id, LIB) : stmt.run(id, LIB)).changes;
     return n;
   });
   const count = run();
-  if (clips.length) db.transaction(() => { for (const id of clips) (action === 'trash' ? stmt.run(now(), id, req.user.id) : stmt.run(id, req.user.id)); })();
+  if (clips.length) db.transaction(() => { for (const id of clips) (action === 'trash' ? stmt.run(now(), id, LIB) : stmt.run(id, LIB)); })();
   if (action === 'trash' || action === 'restore') audit(req, `photos_${action}`, `${count} photos`);
   res.json({ ok: true, count });
 });
 
 r.post('/trash/empty', async (req, res) => {
-  const rows = db.prepare('SELECT * FROM photos WHERE owner_id = ? AND deleted_at IS NOT NULL AND locked = 0').all(req.user.id);
+  const rows = db.prepare('SELECT * FROM photos WHERE owner_id = ? AND deleted_at IS NOT NULL AND locked = 0').all(LIB);
   await purgePhotos(rows);
   audit(req, 'trash_emptied', `${rows.length} photos`);
   res.json({ ok: true, count: rows.length });
@@ -312,9 +314,9 @@ r.get('/:id', (req, res) => {
   const p = getViewablePhoto(req.params.id, req.user);
   const albums = db.prepare(`SELECT a.id, a.title FROM album_photos ap JOIN albums a ON a.id = ap.album_id
     LEFT JOIN album_members m ON m.album_id = a.id AND m.user_id = ?
-    WHERE ap.photo_id = ? AND (a.owner_id = ? OR m.user_id IS NOT NULL) ORDER BY a.title`).all(req.user.id, p.id, req.user.id);
-  const owner = db.prepare('SELECT display_name FROM users WHERE id = ?').get(p.owner_id);
-  const isOwner = p.owner_id === req.user.id;
+    WHERE ap.photo_id = ? AND (a.owner_id = ? OR m.user_id IS NOT NULL) ORDER BY a.title`).all(req.user.id, p.id, LIB);
+  const owner = db.prepare('SELECT display_name FROM users WHERE id = ?').get(p.uploaded_by ?? p.owner_id);
+  const isOwner = canEdit(p, req.user);
   const details = photoDetails(p, { publicView: !isOwner });
   const people = isOwner ? db.prepare(`SELECT DISTINCT pe.id, pe.name FROM faces f JOIN people pe ON pe.id = f.person_id
     WHERE f.photo_id = ? AND pe.hidden = 0 ORDER BY pe.name IS NULL, pe.name`).all(p.id) : [];
@@ -356,7 +358,7 @@ r.get('/:id/enhance', async (req, res) => {
 r.get('/:id/img/:variant', async (req, res) => {
   const p = getViewablePhoto(req.params.id, req.user);
   // 'base' is the unedited image: only the owner sees what was cropped or edited away.
-  if (req.params.variant === 'base' && p.owner_id !== req.user.id) throw httpError(404, 'Not found');
+  if (req.params.variant === 'base' && !canEdit(p, req.user)) throw httpError(404, 'Not found');
   await sendDerivative(req, res, p, req.params.variant, p.locked ? 'private, no-store' : 'private, max-age=31536000, immutable');
 });
 
@@ -376,7 +378,7 @@ r.get('/:id/live', async (req, res) => {
 r.get('/:id/original', async (req, res) => {
   const p = getViewablePhoto(req.params.id, req.user);
   // Album members get the edited photo without location metadata, not the owner's raw file.
-  if (p.owner_id !== req.user.id) return sendCleanOriginal(res, p, { stripLocation: true });
+  if (!canEdit(p, req.user)) return sendCleanOriginal(res, p, { stripLocation: true });
   await sendOriginal(res, p);
 });
 
@@ -386,7 +388,7 @@ r.get('/:id/export', async (req, res) => {
   const w = Math.min(16384, Math.max(0, Math.round(+req.query.w || 0))) || undefined;
   const h = Math.min(16384, Math.max(0, Math.round(+req.query.h || 0))) || undefined;
   const quality = Math.min(100, Math.max(1, Math.round(+req.query.q || 90)));
-  const withEdits = req.query.edits !== '0' || p.owner_id !== req.user.id;
+  const withEdits = req.query.edits !== '0' || !canEdit(p, req.user);
   const src = await sourceFor(p);
   const buf = await renderQueue(() => render(src, withEdits ? parseEdits(p.edits) : null, { w, h, format, quality }));
   const base = path.basename(p.filename, path.extname(p.filename));

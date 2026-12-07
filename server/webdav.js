@@ -18,6 +18,7 @@ import { checkThrottle, recordFailure, recordSuccess, ipLimiter } from './thrott
 import { storageHealth, resolveSafe } from './storage.js';
 import { ingestFile } from './ingest.js';
 import { mediaKind } from './media.js';
+import { LIB } from './shared-library.js';
 
 export const davRouter = Router();
 
@@ -201,7 +202,7 @@ davRouter.use(async (req, res) => {
         if (isDir(user.id, p)) return res.type('text').send('WebPhoto backup folder. Use a WebDAV client to browse.');
         return res.status(404).end();
       }
-      const photo = f.photo_id && db.prepare('SELECT rel_path FROM photos WHERE id = ? AND owner_id = ? AND locked = 0 AND deleted_at IS NULL').get(f.photo_id, user.id);
+      const photo = f.photo_id && db.prepare('SELECT rel_path FROM photos WHERE id = ? AND owner_id = ? AND locked = 0 AND deleted_at IS NULL').get(f.photo_id, LIB);
       if (!photo) return res.status(404).end();
       return res.sendFile(resolveSafe(photo.rel_path), { dotfiles: 'allow', headers: { 'Content-Type': 'application/octet-stream' } });
     }

@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { photoSummary } from '../library.js';
+import { LIB } from '../shared-library.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -34,7 +35,7 @@ r.get('/', (req, res) => {
   const rows = db.prepare(`SELECT * FROM photos WHERE ${BASE}
     AND strftime('%m-%d', taken_at / 1000, 'unixepoch') IN (${days.map(() => '?').join(',')})
     AND CAST(strftime('%Y', taken_at / 1000, 'unixepoch') AS INTEGER) < ?
-    ORDER BY taken_at`).all(req.user.id, ...days, year);
+    ORDER BY taken_at`).all(LIB, ...days, year);
 
   const byYear = new Map();
   for (const p of rows) {
@@ -58,13 +59,13 @@ r.get('/', (req, res) => {
 
   // "Revisit": a busy month at least 6 months old, chosen per day so it changes daily.
   const months = db.prepare(`SELECT strftime('%Y-%m', taken_at / 1000, 'unixepoch') AS ym, COUNT(*) AS n FROM photos
-    WHERE ${BASE} AND taken_at < ? GROUP BY ym HAVING n >= 8 ORDER BY ym`).all(req.user.id, Date.UTC(year, today.getUTCMonth() - 6, 1));
+    WHERE ${BASE} AND taken_at < ? GROUP BY ym HAVING n >= 8 ORDER BY ym`).all(LIB, Date.UTC(year, today.getUTCMonth() - 6, 1));
   if (months.length) {
     const dayNo = Math.floor(today.getTime() / 86400000);
     const { ym } = months[(dayNo * 2654435761 >>> 0) % months.length];
     const [yy, mm] = ym.split('-').map(Number);
     const list = db.prepare(`SELECT * FROM photos WHERE ${BASE} AND taken_at >= ? AND taken_at < ? ORDER BY taken_at`)
-      .all(req.user.id, Date.UTC(yy, mm - 1, 1), Date.UTC(yy, mm, 1));
+      .all(LIB, Date.UTC(yy, mm - 1, 1), Date.UTC(yy, mm, 1));
     const photos = pick(list, 40);
     memories.push({ id: `month-${ym}`, kind: 'revisit', title: `Revisit ${MONTHS[mm - 1]}`, subtitle: String(yy), cover: photoSummary(cover(photos)), photos: photos.map(photoSummary) });
   }

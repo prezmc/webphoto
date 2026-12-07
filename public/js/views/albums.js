@@ -1,5 +1,5 @@
 import { h, icon, toast, toastError, confirmDialog, promptDialog, plural, dateRange, popover, postDownload, openModal, relTime } from '../ui.js';
-import { get, post, put, patch, del, libraryUrls } from '../api.js';
+import { get, post, put, patch, del, libraryUrls, canEdit } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
 import { shareAlbumDialog, photoPicker, addToAlbumDialog } from '../components/dialogs.js';
@@ -261,7 +261,7 @@ export async function albumView(ctx, id) {
       onClear: () => grid.clearSelection(),
       onSelectAll: () => grid.selectAll(),
       actions: [
-        { icon: 'image_plus', label: 'Add to another album', onClick: () => addToAlbumDialog(ids.filter((id) => grid.photos.find((p) => p.id === id)?.ownerId === ctx.user.id)) },
+        { icon: 'image_plus', label: 'Add to another album', onClick: () => addToAlbumDialog(ids.filter((id) => canEdit(grid.photos.find((p) => p.id === id)?.ownerId, ctx.user.id))) },
         { icon: 'download', label: 'Download', onClick: () => { postDownload('/api/photos/zip', { ids: ids.join(',') }); toast('Preparing zip…'); } },
         removable.length && { icon: 'x', label: 'Remove from album', onClick: async () => {
           try { await del(`/api/albums/${album.id}/photos`, { ids: removable }); grid.remove(removable); updateCount(); toast(`Removed ${plural(removable.length, 'photo')}`); } catch (e) { toastError(e); }

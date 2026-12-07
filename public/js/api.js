@@ -18,6 +18,9 @@ export async function api(method, url, body) {
   return data;
 }
 export const get = (u) => api('GET', u);
+/** The shared library's owner id: every signed-in person can edit what it owns. */
+export const library = { id: null };
+export const canEdit = (ownerId, userId) => ownerId === userId || (library.id != null && ownerId === library.id);
 export const post = (u, b = {}) => api('POST', u, b);
 export const put = (u, b = {}) => api('PUT', u, b);
 export const patch = (u, b = {}) => api('PATCH', u, b);

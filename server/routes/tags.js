@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { db, now, httpError } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { queueSidecars } from '../xmp.js';
+import { LIB } from '../shared-library.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -24,7 +25,7 @@ r.get('/', (req, res) => {
   const tags = db.prepare(`SELECT t.id, t.name, COUNT(p.id) AS count FROM tags t
     LEFT JOIN photo_tags pt ON pt.tag_id = t.id
     LEFT JOIN photos p ON p.id = pt.photo_id AND p.deleted_at IS NULL AND p.locked = 0
-    WHERE t.owner_id = ? GROUP BY t.id ORDER BY t.name`).all(req.user.id);
+    WHERE t.owner_id = ? GROUP BY t.id ORDER BY t.name`).all(LIB);
   res.json({ tags });
 });
 
@@ -35,16 +36,16 @@ r.post('/apply', (req, res) => {
   const remove = Array.isArray(req.body?.remove) ? req.body.remove : [];
   if (!ids.length) throw httpError(400, 'No photos selected');
   // Locked-folder photos only while the folder is unlocked in this session.
-  const own = db.prepare('SELECT 1 FROM photos WHERE id = ? AND owner_id = ? AND (locked = 0 OR ?)');
-  const mine = ids.filter((id) => own.get(id, req.user.id, req.user.unlocked ? 1 : 0));
+  const own = db.prepare('SELECT 1 FROM photos WHERE id = ? AND owner_id IN (?, ?) AND (locked = 0 OR ?)');
+  const mine = ids.filter((id) => own.get(id, LIB, req.user.id, req.user.unlocked ? 1 : 0));
   db.transaction(() => {
     for (const name of add.slice(0, 50)) {
-      const t = ensureTag(req.user.id, name);
+      const t = ensureTag(LIB, name);
       if (t) for (const id of mine) db.prepare('INSERT OR IGNORE INTO photo_tags (photo_id, tag_id) VALUES (?, ?)').run(id, t.id);
     }
     for (const x of remove.slice(0, 50)) {
-      const t = typeof x === 'number' ? db.prepare('SELECT id FROM tags WHERE id = ? AND owner_id = ?').get(x, req.user.id)
-        : db.prepare('SELECT id FROM tags WHERE owner_id = ? AND name = ?').get(req.user.id, cleanName(x));
+      const t = typeof x === 'number' ? db.prepare('SELECT id FROM tags WHERE id = ? AND owner_id = ?').get(x, LIB)
+        : db.prepare('SELECT id FROM tags WHERE owner_id = ? AND name = ?').get(LIB, cleanName(x));
       if (t) for (const id of mine) db.prepare('DELETE FROM photo_tags WHERE photo_id = ? AND tag_id = ?').run(id, t.id);
     }
   })();
@@ -53,11 +54,11 @@ r.post('/apply', (req, res) => {
 });
 
 r.patch('/:id', (req, res) => {
-  const t = db.prepare('SELECT * FROM tags WHERE id = ? AND owner_id = ?').get(+req.params.id, req.user.id);
+  const t = db.prepare('SELECT * FROM tags WHERE id = ? AND owner_id = ?').get(+req.params.id, LIB);
   if (!t) throw httpError(404, 'Tag not found');
   const n = cleanName(req.body?.name);
   if (!n) throw httpError(400, 'Tag name is required');
-  const other = db.prepare('SELECT id FROM tags WHERE owner_id = ? AND name = ? AND id != ?').get(req.user.id, n, t.id);
+  const other = db.prepare('SELECT id FROM tags WHERE owner_id = ? AND name = ? AND id != ?').get(LIB, n, t.id);
   const photos = db.prepare('SELECT photo_id FROM photo_tags WHERE tag_id = ?').all(t.id).map((x) => x.photo_id);
   if (other) {
     // Renaming to an existing tag merges the two.
@@ -71,7 +72,7 @@ r.patch('/:id', (req, res) => {
 });
 
 r.delete('/:id', (req, res) => {
-  const t = db.prepare('SELECT * FROM tags WHERE id = ? AND owner_id = ?').get(+req.params.id, req.user.id);
+  const t = db.prepare('SELECT * FROM tags WHERE id = ? AND owner_id = ?').get(+req.params.id, LIB);
   if (!t) throw httpError(404, 'Tag not found');
   const photos = db.prepare('SELECT photo_id FROM photo_tags WHERE tag_id = ?').all(t.id).map((x) => x.photo_id);
   db.prepare('DELETE FROM photo_tags WHERE tag_id = ?').run(t.id);

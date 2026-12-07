@@ -4,6 +4,7 @@ import { db, now, audit, httpError } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { photoSummary } from '../library.js';
 import { faceThumb, mergePeople, pinPerson, detachPhotos, facesStatus } from '../faces.js';
+import { LIB } from '../shared-library.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -14,13 +15,13 @@ const PERSON_COLS = `pe.*,
 const personJson = (pe) => ({ id: pe.id, name: pe.name, hidden: !!pe.hidden, count: pe.photo_count, updatedAt: pe.updated_at });
 
 function ownPerson(id, user) {
-  const pe = db.prepare(`SELECT ${PERSON_COLS} FROM people pe WHERE pe.id = ? AND pe.owner_id = ?`).get(String(id), user.id);
+  const pe = db.prepare(`SELECT ${PERSON_COLS} FROM people pe WHERE pe.id = ? AND pe.owner_id = ?`).get(String(id), LIB);
   if (!pe) throw httpError(404, 'Person not found');
   return pe;
 }
 
 r.get('/', (req, res) => {
-  const rows = db.prepare(`SELECT ${PERSON_COLS} FROM people pe WHERE pe.owner_id = ?`).all(req.user.id)
+  const rows = db.prepare(`SELECT ${PERSON_COLS} FROM people pe WHERE pe.owner_id = ?`).all(LIB)
     .filter((pe) => pe.photo_count >= (pe.name ? 1 : 2) && (req.query.hidden === '1' || !pe.hidden))
     .sort((a, b) => (!!b.name - !!a.name) || b.photo_count - a.photo_count);
   const st = facesStatus();
@@ -51,9 +52,9 @@ r.patch('/:id', (req, res) => {
   if ('name' in b) {
     const name = String(b.name || '').trim().slice(0, 80) || null;
     // Naming someone who already exists merges the two groups.
-    const same = name && db.prepare('SELECT id FROM people WHERE owner_id = ? AND name = ? COLLATE NOCASE AND id != ?').get(req.user.id, name, pe.id);
+    const same = name && db.prepare('SELECT id FROM people WHERE owner_id = ? AND name = ? COLLATE NOCASE AND id != ?').get(LIB, name, pe.id);
     if (same) {
-      mergePeople(req.user.id, pe.id, same.id);
+      mergePeople(LIB, pe.id, same.id);
       audit(req, 'people_merged', name);
       return res.json({ person: personJson(ownPerson(same.id, req.user)), mergedInto: same.id });
     }
@@ -73,7 +74,7 @@ r.post('/:id/merge', (req, res) => {
   const from = ownPerson(req.params.id, req.user);
   const into = ownPerson(req.body?.into, req.user);
   if (from.id === into.id) throw httpError(400, 'Pick a different person');
-  mergePeople(req.user.id, from.id, into.id);
+  mergePeople(LIB, from.id, into.id);
   pinPerson(into.id);
   audit(req, 'people_merged', `${from.name || from.id} → ${into.name || into.id}`);
   res.json({ person: personJson(ownPerson(into.id, req.user)) });
@@ -83,7 +84,7 @@ r.post('/:id/remove', (req, res) => {
   const pe = ownPerson(req.params.id, req.user);
   const ids = Array.isArray(req.body?.photoIds) ? req.body.photoIds.map(String).slice(0, 2000) : [];
   if (!ids.length) throw httpError(400, 'No photos selected');
-  res.json({ removed: detachPhotos(req.user.id, pe.id, ids) });
+  res.json({ removed: detachPhotos(LIB, pe.id, ids) });
 });
 
 export default r;

@@ -1,5 +1,5 @@
 import { h, icon, clear, popover, toastError, bytes, initials, plural } from './ui.js';
-import { get, post } from './api.js';
+import { get, post, library } from './api.js';
 import { libraryView } from './views/library.js';
 import { albumsView, albumView } from './views/albums.js';
 import { settingsView } from './views/settings.js';
@@ -86,7 +86,7 @@ async function route() {
       return navigate('/login', { replace: true });
     }
     shell = null; clear(root);
-    return authView(root, app, { setup: false, onDone: async (u) => { app.user = u; try { const st = await get('/api/auth/status'); app.status.smartSearch = st.smartSearch; app.status.faces = st.faces; } catch {} navigate(sessionStorage.getItem('wp.next') || '/', { replace: true }); sessionStorage.removeItem('wp.next'); } });
+    return authView(root, app, { setup: false, onDone: async (u) => { app.user = u; try { const st = await get('/api/auth/status'); app.status.smartSearch = st.smartSearch; app.status.faces = st.faces; library.id = st.libraryId ?? null; } catch {} navigate(sessionStorage.getItem('wp.next') || '/', { replace: true }); sessionStorage.removeItem('wp.next'); } });
   }
   if (path === '/login' || path === '/setup') return navigate('/', { replace: true });
   // An administrator requires two-step sign-in and this account hasn't set it up yet.
@@ -281,6 +281,7 @@ installDropZone(() => (app.user && shell ? dropTarget || null : null));
     const s = await get('/api/auth/status');
     app.appName = s.appName;
     app.user = s.user;
+    library.id = s.libraryId ?? null;
     app.status = { setupRequired: s.setupRequired, smartSearch: s.smartSearch, faces: s.faces };
   } catch (e) {
     root.append(h('div.empty', h('h2', 'Cannot reach the server'), h('p', e.message)));

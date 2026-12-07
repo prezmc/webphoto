@@ -28,6 +28,7 @@ import { parseSidecar, planImport, isAlbumMeta } from '../public/js/takeout-plan
 import { ingestFile } from './ingest.js';
 import { nudgeGeocoder } from './geocode.js';
 import { createRun, updateRun } from './import-runs.js';
+import { LIB } from './shared-library.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS takeout_files (
   owner_id INTEGER NOT NULL,
@@ -266,11 +267,11 @@ export async function importItem({ owner, source, name, size, sidecar, album, tz
 
 /** Reuse this user's album of the same name (so re-running doesn't duplicate), or create it. */
 function albumFor(owner, album) {
-  const a = db.prepare('SELECT id FROM albums WHERE owner_id = ? AND title = ?').get(owner.id, album.title);
+  const a = db.prepare('SELECT id FROM albums WHERE owner_id = ? AND title = ?').get(LIB, album.title);
   if (a) return { id: a.id, created: false };
   const id = newId();
-  db.prepare('INSERT INTO albums (id, owner_id, title, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, owner.id, album.title, album.description, now(), now());
+  db.prepare('INSERT INTO albums (id, owner_id, created_by, title, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, LIB, owner.id, album.title, album.description, now(), now());
   return { id, created: true };
 }
 
