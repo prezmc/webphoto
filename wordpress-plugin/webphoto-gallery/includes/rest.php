@@ -58,6 +58,10 @@ function webphoto_gallery_card( $a, $token, $kind ) {
 		'range'  => webphoto_gallery_short_range( isset( $a['firstAt'] ) ? $a['firstAt'] : null, isset( $a['lastAt'] ) ? $a['lastAt'] : null ),
 		'cover'  => ( ! $locked && ! empty( $a['cover']['id'] ) ) ? webphoto_gallery_photo_url( $token, $a['cover'], 'thumb' ) : '',
 		'locked' => $locked,
+		// Raw times (ms) so the picker can sort like WebPhoto does. Dates an album hides are null.
+		'firstAt'   => isset( $a['firstAt'] ) && is_numeric( $a['firstAt'] ) ? (float) $a['firstAt'] : null,
+		'lastAt'    => isset( $a['lastAt'] ) && is_numeric( $a['lastAt'] ) ? (float) $a['lastAt'] : null,
+		'updatedAt' => isset( $a['updatedAt'] ) && is_numeric( $a['updatedAt'] ) ? (float) $a['updatedAt'] : null,
 		'url'    => webphoto_gallery_album_page_url( $token, '' !== $slug ? $slug : null ),
 	);
 }

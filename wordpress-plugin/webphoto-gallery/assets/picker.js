@@ -27,6 +27,28 @@
 		return e;
 	}
 
+	var store = {
+		get: function ( k, d ) { try { return window.localStorage.getItem( 'webphotoPicker.' + k ) || d; } catch ( e ) { return d; } },
+		set: function ( k, v ) { try { window.localStorage.setItem( 'webphotoPicker.' + k, v ); } catch ( e ) {} },
+	};
+	// Same choices and labels as WebPhoto's own sort menus.
+	var ALBUM_SORTS = [ [ 'newest', 'sortNewestPhotos', 'Newest photos' ], [ 'oldest', 'sortOldestPhotos', 'Oldest photos' ], [ 'recent', 'sortRecent', 'Recently updated' ], [ 'title', 'sortTitle', 'Title A–Z' ], [ 'count', 'sortCount', 'Most photos' ] ];
+	var PHOTO_SORTS = [ [ 'newest', 'sortNewest', 'Newest first' ], [ 'oldest', 'sortOldest', 'Oldest first' ] ];
+	var num = function ( v, d ) { return typeof v === 'number' ? v : d; };
+	var ALBUM_CMP = {
+		newest: function ( a, b ) { return num( b.lastAt, -Infinity ) - num( a.lastAt, -Infinity ); },
+		oldest: function ( a, b ) { return num( a.firstAt, Infinity ) - num( b.firstAt, Infinity ); },
+		recent: function ( a, b ) { return num( b.updatedAt, 0 ) - num( a.updatedAt, 0 ); },
+		title: function ( a, b ) { return a.title.localeCompare( b.title, undefined, { numeric: true, sensitivity: 'base' } ); },
+		count: function ( a, b ) { return b.count - a.count; },
+	};
+	function sortSelect( sorts, value, onChange ) {
+		var sel = el( 'select', { class: 'wpp-sort', 'aria-label': t( 'sortBy', 'Sort' ) } );
+		sorts.forEach( function ( d ) { sel.appendChild( el( 'option', { value: d[ 0 ], selected: d[ 0 ] === value } , [ t( d[ 1 ], d[ 2 ] ) ] ) ); } );
+		sel.addEventListener( 'change', function () { onChange( sel.value ); } );
+		return sel;
+	}
+
 	function api( path ) {
 		if ( window.wp && wp.apiFetch ) return wp.apiFetch( { path: '/webphoto-gallery/v1' + path } );
 		return Promise.reject( new Error( 'wp.apiFetch missing' ) );
@@ -38,6 +60,8 @@
 			view: 'albums', tab: 'public', query: '',
 			albums: null, album: null,
 			mode: opts.photos && opts.photos.length ? 'pick' : 'all',
+			albumSort: store.get( 'albumSort', 'newest' ),
+			photoSort: opts.order === 'oldest' ? 'oldest' : 'newest',
 			picked: ( opts.photos || [] ).slice(),
 		};
 		var lastFocus = document.activeElement;
@@ -79,7 +103,7 @@
 			var photos = state.mode === 'pick' ? state.picked.slice() : [];
 			if ( state.mode === 'pick' && ! photos.length ) return;
 			close();
-			if ( opts.onSelect ) opts.onSelect( { gallery: state.album.ref, photos: photos, title: state.album.title } );
+			if ( opts.onSelect ) opts.onSelect( { gallery: state.album.ref, photos: photos, title: state.album.title, order: state.photoSort } );
 		}
 		function loading( msg ) {
 			body.textContent = '';
@@ -131,7 +155,8 @@
 			paste.addEventListener( 'keydown', function ( e ) { if ( e.key === 'Enter' ) { e.preventDefault(); go.click(); } } );
 
 			var grid = el( 'div', { class: 'wpp-grid wpp-albums' } );
-			body.appendChild( el( 'div', { class: 'wpp-toolbar' }, [ tabs, search ] ) );
+			var albumSort = sortSelect( ALBUM_SORTS, state.albumSort, function ( v ) { state.albumSort = v; store.set( 'albumSort', v ); drawGrid(); } );
+			body.appendChild( el( 'div', { class: 'wpp-toolbar' }, [ tabs, el( 'div', { class: 'wpp-toolbar-right' }, [ albumSort, search ] ) ] ) );
 			if ( r.error ) body.appendChild( el( 'p', { class: 'wpp-note wpp-note-bad', text: r.error } ) );
 			body.appendChild( grid );
 			body.appendChild( el( 'div', { class: 'wpp-pasterow' }, [ paste, go ] ) );
@@ -139,7 +164,9 @@
 			function drawGrid() {
 				grid.textContent = '';
 				var q = state.query.trim().toLowerCase();
-				var list = ( state.tab === 'shared' ? r.shared : r.public ).filter( function ( a ) { return ! q || a.title.toLowerCase().indexOf( q ) !== -1; } );
+				var cmp = ALBUM_CMP[ state.albumSort ] || ALBUM_CMP.newest;
+				var list = ( state.tab === 'shared' ? r.shared : r.public ).filter( function ( a ) { return ! q || a.title.toLowerCase().indexOf( q ) !== -1; } )
+					.slice().sort( function ( a, b ) { return ( a.locked - b.locked ) || cmp( a, b ); } );
 				if ( state.tab === 'shared' && ! r.connected ) {
 					grid.appendChild( el( 'div', { class: 'wpp-empty wpp-wide' }, [
 						el( 'p', { text: t( 'connectHint', 'To pick albums you’ve shared by link, connect your WebPhoto account in the plugin settings. It takes a minute.' ) } ),
@@ -208,18 +235,26 @@
 			} );
 			var meta = [ plural( a.count, t( 'onePhoto', '%1$s photo' ), t( 'manyPhotos', '%1$s photos' ) ) ];
 			if ( a.range ) meta.push( a.range );
+			// WebPhoto sends photos newest first; "Oldest first" just reverses that (works even when the album hides dates).
+			var ordered = state.photoSort === 'oldest' ? a.photos.slice().reverse() : a.photos;
 			var tools = el( 'div', { class: 'wpp-pick-tools' } );
+			tools.appendChild( sortSelect( PHOTO_SORTS, state.photoSort, function ( v ) {
+				state.photoSort = v;
+				var scroll = body.scrollTop;
+				renderAlbum();
+				body.scrollTop = scroll;
+			} ) );
 			if ( state.mode === 'pick' ) {
-				tools.appendChild( el( 'button', { type: 'button', class: 'button-link', onclick: function () { state.picked = a.photos.map( function ( p ) { return p.id; } ); renderAlbum(); } }, [ t( 'selectAll', 'Select all' ) ] ) );
+				tools.appendChild( el( 'button', { type: 'button', class: 'button-link', onclick: function () { state.picked = ordered.map( function ( p ) { return p.id; } ); renderAlbum(); } }, [ t( 'selectAll', 'Select all' ) ] ) );
 				tools.appendChild( el( 'button', { type: 'button', class: 'button-link', onclick: function () { state.picked = []; renderAlbum(); } }, [ t( 'clear', 'Clear' ) ] ) );
 			}
 			body.appendChild( el( 'div', { class: 'wpp-toolbar' }, [ seg, el( 'span', { class: 'wpp-meta', text: meta.join( ' · ' ) } ), tools ] ) );
 			body.appendChild( el( 'p', { class: 'wpp-note', text: state.mode === 'all'
-				? t( 'allHelp', 'Shows every photo in the album. Photos you add to it later in WebPhoto appear on your site by themselves.' )
+				? t( 'allHelp', 'Shows every photo in the album, in the order chosen on the right. Photos you add to it later in WebPhoto appear on your site by themselves.' )
 				: t( 'pickHelp', 'Click photos in the order you want them shown. Click again to remove.' ) } ) );
 
 			var grid = el( 'div', { class: 'wpp-grid wpp-photos' + ( state.mode === 'pick' ? ' is-picking' : '' ) } );
-			a.photos.forEach( function ( p ) {
+			ordered.forEach( function ( p ) {
 				var n = state.picked.indexOf( p.id );
 				var img = el( 'img', { src: p.thumb, alt: p.caption || '', loading: 'lazy' } );
 				var kids = [ img ];

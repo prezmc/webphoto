@@ -17,8 +17,9 @@
 			gallery: opts && opts.browse ? '' : a.gallery,
 			photos: a.photos || [],
 			pick: !! ( opts && opts.pick ),
+			order: a.order,
 			onSelect: function ( r ) {
-				props.setAttributes( { gallery: r.gallery, photos: r.photos, albumTitle: r.title } );
+				props.setAttributes( { gallery: r.gallery, photos: r.photos, albumTitle: r.title, order: r.order } );
 			},
 		} );
 	}
@@ -45,7 +46,7 @@
 						if ( link.trim() ) {
 							window.WebPhotoPicker.open( {
 								gallery: link.trim(),
-								onSelect: function ( r ) { props.setAttributes( { gallery: r.gallery, photos: r.photos, albumTitle: r.title } ); },
+								onSelect: function ( r ) { props.setAttributes( { gallery: r.gallery, photos: r.photos, albumTitle: r.title, order: r.order } ); },
 							} );
 						}
 					},
@@ -123,6 +124,18 @@
 						onChange: set( 'layout' ),
 						__nextHasNoMarginBottom: true,
 					} ),
+					n
+						? null
+						: el( c.SelectControl, {
+								label: __( 'Order', 'webphoto-gallery' ),
+								value: a.order,
+								options: [
+									{ label: __( 'Newest first', 'webphoto-gallery' ), value: 'newest' },
+									{ label: __( 'Oldest first', 'webphoto-gallery' ), value: 'oldest' },
+								],
+								onChange: set( 'order' ),
+								__nextHasNoMarginBottom: true,
+						  } ),
 					n
 						? null
 						: el( c.RangeControl, {

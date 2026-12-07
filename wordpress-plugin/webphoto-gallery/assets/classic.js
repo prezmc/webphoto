@@ -9,7 +9,7 @@
 		window.WebPhotoPicker.open( {
 			onSelect: function ( r ) {
 				var esc = function ( s ) { return String( s ).replace( /["\[\]]/g, '' ); };
-				var code = '[webphoto gallery="' + esc( r.gallery ) + '"' + ( r.photos.length ? ' photos="' + r.photos.map( esc ).join( ',' ) + '"' : '' ) + ']';
+				var code = '[webphoto gallery="' + esc( r.gallery ) + '"' + ( r.photos.length ? ' photos="' + r.photos.map( esc ).join( ',' ) + '"' : ( r.order === 'oldest' ? ' order="oldest"' : '' ) ) + ']';
 				if ( window.wpActiveEditor !== editorId ) window.wpActiveEditor = editorId;
 				if ( typeof window.send_to_editor === 'function' ) {
 					window.send_to_editor( '\n' + code + '\n' );

@@ -40,6 +40,7 @@ You don't need to type these: the picker inserts them. For reference:
 
 * `gallery` — a public gallery name (the part after `/g/`), a public gallery link, or a shared album link. Required.
 * `photos` — photo IDs to show, in order (set by the picker). Leave out to show the whole album.
+* `order` — for a whole album: `newest` first (default) or `oldest` first.
 * `columns` — 1 to 8 (default 4).
 * `layout` — `grid` (square crops, default) or `masonry` (whole photos).
 * `limit` — show at most this many photos, with a "See all" link (default 0 = all).
@@ -85,6 +86,8 @@ Signed-in editors see a message explaining the problem (wrong address, album not
 == Changelog ==
 
 = 1.1.1 =
+* The picker sorts albums and photos newest first, with the same sort choices as WebPhoto (newest or oldest photos, recently updated, title, most photos). The album sort is remembered.
+* A whole album can be shown oldest first on the page.
 * The account check on the settings page now says how many of your albums are public, shared by link, password protected and private, and how to offer an album in the picker.
 
 = 1.1.0 =

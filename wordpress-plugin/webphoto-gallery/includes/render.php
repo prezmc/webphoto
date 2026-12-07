@@ -38,6 +38,7 @@ function webphoto_gallery_shortcode( $atts ) {
 		array(
 			'gallery'     => '',
 			'photos'      => '',
+			'order'       => 'newest',
 			'columns'     => 4,
 			'layout'      => 'grid',
 			'limit'       => 0,
@@ -57,6 +58,7 @@ function webphoto_gallery_block_render( $attributes ) {
 	$atts = array(
 		'gallery'     => isset( $a['gallery'] ) ? $a['gallery'] : '',
 		'photos'      => isset( $a['photos'] ) && is_array( $a['photos'] ) ? implode( ',', $a['photos'] ) : '',
+		'order'       => isset( $a['order'] ) ? $a['order'] : 'newest',
 		'columns'     => isset( $a['columns'] ) ? $a['columns'] : 4,
 		'layout'      => isset( $a['layout'] ) ? $a['layout'] : 'grid',
 		'limit'       => isset( $a['limit'] ) ? $a['limit'] : 0,
@@ -105,6 +107,9 @@ function webphoto_gallery_render_album( $atts ) {
 	$picked = array_values( array_filter( array_map( 'trim', explode( ',', (string) ( isset( $atts['photos'] ) ? $atts['photos'] : '' ) ) ), function ( $id ) {
 		return '' !== $id && preg_match( '~^[A-Za-z0-9_-]+$~', $id );
 	} ) );
+	if ( ! $picked && isset( $atts['order'] ) && 'oldest' === $atts['order'] ) {
+		$photos = array_reverse( $photos ); // WebPhoto sends newest first.
+	}
 	if ( $picked ) {
 		$by_id = array();
 		foreach ( $photos as $p ) {
