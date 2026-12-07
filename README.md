@@ -68,6 +68,12 @@ docker compose up -d --build
 
 Open `http://<host>:8080` (or your `WEBPHOTO_PORT`) and create the administrator account.
 
+**Prebuilt images.** Every push to `main` publishes `ghcr.io/<owner>/webphoto`
+and `ghcr.io/<owner>/webphoto-ml` (amd64 and arm64) through GitHub Actions. On a
+server that can't build images (no git or buildx), replace each service's
+`build:` line with `image: ghcr.io/<owner>/webphoto:latest` (and
+`…/webphoto-ml:latest`), then `docker compose pull && docker compose up -d`.
+
 ### SMB/CIFS options
 
 **Already mounted by your platform?** (for example a hosting panel's built-in
