@@ -4,7 +4,10 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev --no-audit --no-fund \
+    # WebAssembly build of sharp: fallback for CPUs without x86-64-v2 (see docker/sharp-cpu-fallback.cjs)
+    && npm install --no-save --force --omit=dev --no-audit --no-fund \
+       "@img/sharp-wasm32@$(node -p "require('sharp/package.json').version")"
 
 # ---- runtime ----
 FROM node:22-bookworm-slim
@@ -15,7 +18,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends cifs-utils tini
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-ENV NODE_ENV=production \
+ENV NODE_OPTIONS="--require /app/sharp-cpu-fallback.cjs" \
+    NODE_ENV=production \
     PORT=8080 \
     STORAGE_ROOT=/photos \
     CACHE_DIR=/cache \
@@ -26,6 +30,7 @@ COPY package.json ./
 COPY server ./server
 COPY public ./public
 COPY docker/entrypoint.sh /entrypoint.sh
+COPY docker/sharp-cpu-fallback.cjs ./sharp-cpu-fallback.cjs
 
 RUN chmod +x /entrypoint.sh \
     && mkdir -p /photos /cache /data \

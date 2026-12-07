@@ -4,11 +4,15 @@ FROM node:22-bookworm-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
 # CPU only: skip onnxruntime-node's CUDA download on x64 (not needed, and it 404s).
-RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --omit=dev --no-audit --no-fund
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --omit=dev --no-audit --no-fund \
+    # WebAssembly build of sharp: fallback for CPUs without x86-64-v2 (see sharp-cpu-fallback.cjs)
+    && ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install --no-save --force --omit=dev --no-audit --no-fund \
+       "@img/sharp-wasm32@$(node -p "require('sharp/package.json').version")"
 
-COPY server.js faces.js ./
+COPY server.js faces.js sharp-cpu-fallback.cjs ./
 
-ENV NODE_ENV=production \
+ENV NODE_OPTIONS="--require /app/sharp-cpu-fallback.cjs" \
+    NODE_ENV=production \
     PORT=3003 \
     MODEL_CACHE=/models \
     ML_MODEL=Xenova/clip-vit-base-patch16 \
