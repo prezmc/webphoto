@@ -7,7 +7,7 @@ import { photoSummary } from '../library.js';
 const r = Router();
 r.use(requireAuth);
 
-const BASE = `owner_id = ? AND deleted_at IS NULL AND locked = 0 AND archived = 0`;
+const BASE = `owner_id = ? AND deleted_at IS NULL AND locked = 0 AND archived = 0 AND live_photo_id IS NULL`;
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /** Pick up to n photos spread over the set, favourites first. */

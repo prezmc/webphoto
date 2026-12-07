@@ -17,6 +17,7 @@ import { albumAccess } from './albums.js';
 import { smartReady, smartSearch, nudgeIndexer } from '../smart.js';
 import { ingestFile } from '../ingest.js';
 import { prewarm } from '../prewarm.js';
+import { clipsOf } from '../live.js';
 
 const upload = multer({
   dest: path.join(config.cacheDir, 'tmp'),
@@ -32,7 +33,7 @@ r.get('/', async (req, res) => {
   const view = String(req.query.view || 'library');
   const q = String(req.query.q || '').trim().slice(0, 100);
   const limit = Math.min(500, Math.max(1, +req.query.limit || 200));
-  const where = ['owner_id = ?'];
+  const where = ['owner_id = ?', 'live_photo_id IS NULL'];
   const params = [req.user.id];
 
   if (view === 'locked') {
@@ -71,7 +72,7 @@ r.get('/', async (req, res) => {
     try { ranked = await smartSearch(req.user.id, q, { minScore: exact.length ? 0.26 : 0 }); } catch (e) { console.warn('[smart] search failed:', e.message); }
     if (ranked) {
       const seen = new Set(exact.map((p) => p.id));
-      const byId = db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0');
+      const byId = db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0 AND live_photo_id IS NULL');
       const similar = [];
       for (const { id, score } of ranked) {
         if (seen.has(id)) continue;
@@ -98,7 +99,7 @@ r.get('/stats', (req, res) => {
 /** Map view: every geotagged photo as [id, lat, lng, version, takenAt]. */
 r.get('/geo', (req, res) => {
   const rows = db.prepare(`SELECT id, gps_lat, gps_lng, version, taken_at FROM photos
-    WHERE owner_id = ? AND deleted_at IS NULL AND locked = 0 AND archived = 0 AND gps_lat IS NOT NULL AND gps_lng IS NOT NULL
+    WHERE owner_id = ? AND deleted_at IS NULL AND locked = 0 AND archived = 0 AND live_photo_id IS NULL AND gps_lat IS NOT NULL AND gps_lng IS NOT NULL
       AND NOT (gps_lat = 0 AND gps_lng = 0)
     ORDER BY taken_at DESC`).all(req.user.id);
   res.json({ points: rows.map((p) => [p.id, p.gps_lat, p.gps_lng, p.version, p.taken_at]) });
@@ -161,18 +162,21 @@ r.post('/batch', async (req, res) => {
     const isLocked = db.prepare('SELECT locked FROM photos WHERE id = ?');
     ids = ids.filter((id) => !isLocked.get(id)?.locked);
   }
+  // A Live Photo's hidden clip goes wherever its still goes.
+  const clips = ['trash', 'restore', 'lock', 'unlock', 'delete'].includes(action) ? clipsOf(ids) : [];
   if (action === 'lock' || action === 'unlock') {
     if (action === 'lock' && !db.prepare('SELECT lock_pin_hash FROM users WHERE id = ?').get(req.user.id)?.lock_pin_hash) {
       throw httpError(400, 'Set up the locked folder first', { needPin: true });
     }
     if (action === 'unlock') requireUnlocked(req);
     const count = lockPhotos(ids, req.user.id, action === 'lock');
+    if (clips.length) lockPhotos(clips, req.user.id, action === 'lock');
     audit(req, `photos_${action}ed`, `${count} photos`);
     return res.json({ ok: true, count });
   }
   if (action === 'delete') {
     // Trash items, or (inside the unlocked locked folder) locked items, are deleted for good.
-    const rows = ids.map((id) => db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id = ? AND (deleted_at IS NOT NULL OR locked = 1)').get(id, req.user.id)).filter(Boolean);
+    const rows = [...ids, ...clips].map((id) => db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id = ? AND (deleted_at IS NOT NULL OR locked = 1)').get(id, req.user.id)).filter(Boolean);
     await purgePhotos(rows);
     audit(req, 'photos_deleted', `${rows.length} photos`);
     return res.json({ ok: true, count: rows.length });
@@ -186,6 +190,7 @@ r.post('/batch', async (req, res) => {
     return n;
   });
   const count = run();
+  if (clips.length) db.transaction(() => { for (const id of clips) (action === 'trash' ? stmt.run(now(), id, req.user.id) : stmt.run(id, req.user.id)); })();
   if (action === 'trash' || action === 'restore') audit(req, `photos_${action}`, `${count} photos`);
   res.json({ ok: true, count });
 });
@@ -257,6 +262,14 @@ r.get('/:id/img/:variant', async (req, res) => {
 r.get('/:id/video', async (req, res) => {
   const p = getViewablePhoto(req.params.id, req.user);
   await sendVideo(req, res, p, { compat: req.query.compat === '1' });
+});
+
+/** A Live Photo's motion clip. */
+r.get('/:id/live', async (req, res) => {
+  const p = getViewablePhoto(req.params.id, req.user);
+  const clip = p.live_video_id && db.prepare('SELECT * FROM photos WHERE id = ? AND live_photo_id = ?').get(p.live_video_id, p.id);
+  if (!clip) throw httpError(404, 'Not a Live Photo');
+  await sendVideo(req, res, clip, { compat: req.query.compat === '1' });
 });
 
 r.get('/:id/original', async (req, res) => {

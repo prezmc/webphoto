@@ -626,3 +626,9 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .dup-zoom { position: absolute; right: 6px; top: 6px; width: 30px; height: 30px; background: rgba(0,0,0,.45); color: #fff; }
 .dup-meta { padding: 8px 2px 0; font-size: 13px; line-height: 1.5; }
 .dup-meta .mono { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Live Photos */
+.viewer .stage video.livevid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; z-index: 1; pointer-events: none; background: transparent; }
+.viewer .livebtn { width: auto; padding: 0 10px; gap: 5px; font-size: 12px; font-weight: 700; letter-spacing: .06em; }
+.tile .vbadge.live { padding: 4px; }
+.tile .vbadge.live svg.icon { width: 16px; height: 16px; }

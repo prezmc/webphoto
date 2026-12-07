@@ -10,7 +10,7 @@
 // produced them (read directly, nothing to unzip) or the extracted folders, or both.
 //
 //   1. Read every sidecar and album description (small JSON files) from all sources.
-//   2. Import each media file once: identical files are stored once (by hash), the
+//   2. Import each media file once (a Live Photo's clip is paired with its still): identical files are stored once (by hash), the
 //      sidecar fills in what the file itself lacks, and the photo is added to the
 //      album(s) whose folders it appeared in.
 // Every imported source file is remembered, so the import can be stopped and re-run.
@@ -190,7 +190,7 @@ async function* allFiles(absRoot, storageRoot, zips) {
 let job = null;
 export const takeoutStatus = () => job && { ...job, folders: undefined, cancel: undefined };
 
-export function startTakeout({ relPath, ownerId, includeEdited = false, includeLiveVideos = false, tzOffset = 0 }) {
+export function startTakeout({ relPath, ownerId, includeEdited = false, includeLiveVideos = true, tzOffset = 0 }) {
   if (job?.running) throw Object.assign(new Error('A Google Photos import is already running'), { status: 409 });
   const absRoot = resolveSafe(relPath || '.');
   job = {
@@ -307,7 +307,8 @@ async function run(j, absRoot, tzOffset) {
             if (tmp) await fsp.unlink(tmp).catch(() => {});
           }
         }
-        if (albumId) {
+        // A Live Photo's clip is shown through its still, so it isn't added to albums itself.
+        if (albumId && !db.prepare('SELECT live_photo_id FROM photos WHERE id = ?').get(photoId)?.live_photo_id) {
           const added = db.prepare('INSERT OR IGNORE INTO album_photos (album_id, photo_id, added_by, added_at) VALUES (?, ?, ?, ?)').run(albumId, photoId, owner.id, now()).changes;
           j.albumPhotos += added;
         }

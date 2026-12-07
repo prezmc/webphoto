@@ -33,6 +33,7 @@ export function photoSummary(p) {
     duration: p.duration ?? undefined,
     locked: p.locked ? true : undefined,
     description: p.description || undefined, // caption, shown over the photo in the viewer
+    live: p.live_video_id ? true : undefined,  // Live Photo: has a motion clip
   };
 }
 

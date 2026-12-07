@@ -53,10 +53,12 @@ export const libraryUrls = {
   original: (p) => `/api/photos/${p.id}/original`,
   details: (p) => `/api/photos/${p.id}`,
   video: (p, compat) => `/api/photos/${p.id}/video${compat ? '?compat=1' : ''}`,
+  live: (p, compat) => `/api/photos/${p.id}/live${compat ? '?compat=1' : ''}`,
 };
 export const shareUrls = (token) => ({
   img: (p, size) => `/api/public/albums/${token}/photos/${p.id}/img/${size}?v=${p.version}`,
   original: (p) => `/api/public/albums/${token}/photos/${p.id}/original`,
   details: (p) => `/api/public/albums/${token}/photos/${p.id}`,
   video: (p, compat) => `/api/public/albums/${token}/photos/${p.id}/video${compat ? '?compat=1' : ''}`,
+  live: (p, compat) => `/api/public/albums/${token}/photos/${p.id}/live${compat ? '?compat=1' : ''}`,
 });

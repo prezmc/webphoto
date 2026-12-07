@@ -165,7 +165,7 @@ r.post('/takeout', (req, res) => {
   try {
     const job = startTakeout({
       relPath: String(b.path || '').replace(/^\/+/, ''), ownerId,
-      includeEdited: !!b.includeEdited, includeLiveVideos: !!b.includeLiveVideos,
+      includeEdited: !!b.includeEdited, includeLiveVideos: b.includeLiveVideos !== false,
       tzOffset: Number.isFinite(+b.tzOffset) ? +b.tzOffset : 0,
     });
     audit(req, 'takeout_started', job.path);

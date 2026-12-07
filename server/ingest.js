@@ -11,6 +11,7 @@ import { hashFile } from './library.js';
 import { nudgeIndexer } from './smart.js';
 import { prewarm } from './prewarm.js';
 import { dhash } from './duplicates.js';
+import { pairLive } from './live.js';
 
 export class UnsupportedMedia extends Error {}
 
@@ -76,7 +77,9 @@ export async function ingestFile({ file, owner, name, inPlace = null, fallbackTi
   if (meta.mediaType === 'image') {
     try { row.dhash = await dhash(a.thumb); db.prepare('UPDATE photos SET dhash = ? WHERE id = ?').run(row.dhash, id); } catch {}
   }
+  const paired = pairLive(row);
   prewarm(row.id);
   nudgeIndexer();
+  if (paired) Object.assign(row, db.prepare('SELECT * FROM photos WHERE id = ?').get(id));
   return { row, duplicate: false };
 }

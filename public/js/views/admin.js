@@ -157,7 +157,7 @@ export async function adminView(ctx) {
     const { job } = await get('/api/admin/takeout');
     const pathIn = h('input.input', { placeholder: 'e.g. Imports/Takeout  (relative to the NAS share)' });
     const owner = h('select.input', users.map((u) => h('option', { value: u.id, selected: u.id === ctx.user.id }, `${u.displayName} (@${u.username})`)));
-    const opts = { includeEdited: false, includeLiveVideos: false };
+    const opts = { includeEdited: false, includeLiveVideos: true };
     const status = h('div');
     const n = (x) => (x || 0).toLocaleString();
     const drawJob = (j) => {
@@ -199,8 +199,8 @@ export async function adminView(ctx) {
       h('div.grid-2', h('div.field', h('label', 'Folder with the Takeout files'), pathIn), h('div.field', h('label', 'Add to library of'), owner)),
       h('div.row', h('div.grow', h('b', 'Also import edited copies'), h('div.muted.small', 'Google’s “-edited” versions, as separate photos. Originals are always imported.')),
         switchEl(false, (v) => { opts.includeEdited = v; })),
-      h('div.row', h('div.grow', h('b', 'Also import Live Photo clips'), h('div.muted.small', 'The short video half of each Live Photo, as a separate video.')),
-        switchEl(false, (v) => { opts.includeLiveVideos = v; })),
+      h('div.row', h('div.grow', h('b', 'Keep Live Photo motion'), h('div.muted.small', 'The short clip of each Live Photo, played when you open the photo.')),
+        switchEl(true, (v) => { opts.includeLiveVideos = v; })),
       h('div', h('button.btn.primary', { onClick: async () => {
         try {
           const r = await post('/api/admin/takeout', { path: pathIn.value.trim(), ownerId: +owner.value, ...opts, tzOffset: new Date().getTimezoneOffset() });

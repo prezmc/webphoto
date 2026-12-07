@@ -52,7 +52,7 @@ function publicPhoto(a, p, { details = false } = {}) {
   const m = shareMeta(a);
   const s = photoSummary(p);
   const out = {
-    id: s.id, version: s.version, width: s.width, height: s.height, edited: s.edited, type: s.type, duration: s.duration,
+    id: s.id, version: s.version, width: s.width, height: s.height, edited: s.edited, type: s.type, duration: s.duration, live: s.live,
     takenAt: m.date ? s.takenAt : null,
     filename: m.filename ? s.filename : null,
     description: m.caption ? s.description : undefined,
@@ -122,6 +122,15 @@ r.get('/albums/:token/photos/:id/video', async (req, res) => {
   const a = loadShare(req.params.token);
   requireUnlocked(req, a);
   await sendVideo(req, res, sharedPhoto(a, req.params.id), { compat: req.query.compat === '1' });
+});
+
+r.get('/albums/:token/photos/:id/live', async (req, res) => {
+  const a = loadShare(req.params.token);
+  requireUnlocked(req, a);
+  const p = sharedPhoto(a, req.params.id);
+  const clip = p.live_video_id && db.prepare('SELECT * FROM photos WHERE id = ? AND live_photo_id = ? AND deleted_at IS NULL').get(p.live_video_id, p.id);
+  if (!clip) throw httpError(404, 'Not a Live Photo');
+  await sendVideo(req, res, clip, { compat: req.query.compat === '1' });
 });
 
 r.get('/albums/:token/photos/:id/original', async (req, res) => {

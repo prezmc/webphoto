@@ -30,7 +30,7 @@ r.get('/', (req, res) => {
 r.get('/:id', (req, res) => {
   const pe = ownPerson(req.params.id, req.user);
   const photos = db.prepare(`SELECT DISTINCT p.* FROM faces f JOIN photos p ON p.id = f.photo_id
-    WHERE f.person_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY p.taken_at DESC`).all(pe.id);
+    WHERE f.person_id = ? AND p.deleted_at IS NULL AND p.locked = 0 AND p.live_photo_id IS NULL ORDER BY p.taken_at DESC`).all(pe.id);
   res.json({ person: personJson(pe), photos: photos.map(photoSummary) });
 });
 

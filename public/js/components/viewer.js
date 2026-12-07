@@ -22,7 +22,8 @@ export function openViewer(opts) {
   const video = h('video.hidden', { controls: true, playsInline: true, preload: 'metadata' });
   const vmsg = h('div.vmsg.hidden');
   const caption = h('div.vcaption.hidden');
-  const stage = h('div.stage', img, video, vmsg, caption);
+  const liveVid = h('video.livevid.hidden', { muted: true, playsInline: true, preload: 'none' });
+  const stage = h('div.stage', img, liveVid, video, vmsg, caption);
   const title = h('div.vtitle');
   const favBtn = h('button.icon-btn.fav', { title: 'Favorite (F)', onClick: () => toggleFav() }, icon('heart'));
   const editBtn = h('button.icon-btn', { title: 'Edit (E)', onClick: () => edit() }, icon('sliders'));
@@ -35,10 +36,12 @@ export function openViewer(opts) {
   const delBtn = h('button.icon-btn', { title: 'Move to trash (Delete)', onClick: () => trash() }, icon('trash'));
   const moreBtn = h('button.icon-btn', { title: 'More', onClick: () => more() }, icon('more'));
   const zoomBtn = h('button.icon-btn', { title: 'Zoom', onClick: () => setZoom(zoom.s > 1 ? 1 : 2.5) }, icon('zoom'));
+  const liveBtn = h('button.icon-btn.livebtn.hidden', { title: 'Play Live Photo (hover or hold)', onClick: () => playLive() }, icon('live'), h('span', 'LIVE'));
+  liveBtn.addEventListener('mouseenter', () => playLive());
   const bar = h('div.vbar',
     h('button.icon-btn', { title: 'Close (Esc)', onClick: () => close() }, icon('back')),
     title, h('div.spacer'),
-    zoomBtn, playBtn, likeBtn, commentBtn, infoBtn, shareBtn, favBtn, editBtn, dlBtn, delBtn, moreBtn);
+    liveBtn, zoomBtn, playBtn, likeBtn, commentBtn, infoBtn, shareBtn, favBtn, editBtn, dlBtn, delBtn, moreBtn);
   const prev = h('button.icon-btn.nav.prev', { onClick: () => go(-1) }, icon('left'));
   const next = h('button.icon-btn.nav.next', { onClick: () => go(1) }, icon('right'));
   stage.append(bar, prev, next);
@@ -66,11 +69,38 @@ export function openViewer(opts) {
     caption.classList.toggle('over-video', !!p && isVideo(p));
   }
 
+  // ---- Live Photos: play the motion clip over the still, once on open and on request.
+  let liveCompat = false;
+  function stopLive() {
+    liveVid.pause();
+    liveVid.classList.add('hidden');
+  }
+  function playLive() {
+    const p = cur();
+    if (!p?.live || isVideo(p) || zoom.s > 1) return;
+    const src = urls.live(p, liveCompat);
+    if (liveVid.dataset.src !== src) { liveVid.dataset.src = src; liveVid.src = src; }
+    liveVid.muted = true;
+    liveVid.currentTime = 0;
+    liveVid.onplaying = () => { if (cur() === p) liveVid.classList.remove('hidden'); };
+    liveVid.onended = () => liveVid.classList.add('hidden');
+    // Clips the browser can't play (HEVC on most non-Apple devices) are converted by the server.
+    liveVid.onerror = () => { if (!liveCompat) { liveCompat = true; playLive(); } };
+    liveVid.play().catch(() => {});
+  }
+  // Press and hold the photo to replay (touch screens).
+  let holdTimer = null;
+  img.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse' && cur()?.live) holdTimer = setTimeout(playLive, 350); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointermove']) img.addEventListener(ev, () => clearTimeout(holdTimer));
+
   function show() {
     const p = cur();
     if (!p) return close();
     resetZoom();
     stopVideo();
+    stopLive();
+    liveCompat = false;
+    liveVid.removeAttribute('src'); delete liveVid.dataset.src;
     title.textContent = p.filename || '';
     // Progressive: thumbnail first (already cached), then the preview.
     img.style.opacity = '1';
@@ -94,6 +124,8 @@ export function openViewer(opts) {
     if (albumMode()) refreshSocialButtons(p);
     moreBtn.classList.toggle('hidden', mode === 'public');
     dlBtn.classList.toggle('hidden', mode === 'public' && !opts.allowDownload);
+    liveBtn.classList.toggle('hidden', !p.live || isVideo(p));
+    if (p.live && !isVideo(p)) setTimeout(() => { if (cur() === p) playLive(); }, 400);
     updateCaption();
     drawInfo();
   }
@@ -408,6 +440,7 @@ export function openViewer(opts) {
     img.style.transformOrigin = 'center center';
     img.style.transform = `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})`;
     img.classList.toggle('zoomed', zoom.s > 1);
+    if (zoom.s > 1) stopLive();
     updateCaption();
     if (zoom.s > 1.6 && !img.dataset.full) {
       const p = cur();
@@ -473,6 +506,7 @@ export function openViewer(opts) {
 
   function close() {
     stopVideo();
+    stopLive();
     if (slideshow) clearInterval(slideshow);
     clearTimeout(idleTimer);
     document.removeEventListener('keydown', onKey);

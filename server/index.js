@@ -23,6 +23,7 @@ import memoryRoutes from './routes/memories.js';
 import peopleRoutes from './routes/people.js';
 import duplicateRoutes from './routes/duplicates.js';
 import { startHasher } from './duplicates.js';
+import { pairExisting } from './live.js';
 import { davRouter } from './webdav.js';
 import { startFaceIndexer } from './faces.js';
 import { startWatchers } from './scanner.js';
@@ -151,6 +152,7 @@ startFaceIndexer();
 startWatchers();
 startPrewarm();
 startHasher();
+try { pairExisting(); } catch (e) { console.warn('[live]', e.message); }
 setInterval(maintenance, 3600000).unref();
 setTimeout(maintenance, 15000).unref();
 

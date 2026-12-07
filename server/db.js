@@ -197,6 +197,7 @@ addColumn('albums', 'slug', 'TEXT');
 addColumn('photos', 'dhash', 'TEXT');
 // Live Photos: the motion clip's row points at its still photo and is hidden from the timeline.
 addColumn('photos', 'live_photo_id', 'TEXT');
+addColumn('photos', 'live_video_id', 'TEXT'); // on the still: its clip
 db.exec('CREATE INDEX IF NOT EXISTS idx_photos_live ON photos(live_photo_id) WHERE live_photo_id IS NOT NULL');
 // Which photo details public/link viewers see (JSON; NULL = defaults).
 addColumn('albums', 'share_meta', 'TEXT');

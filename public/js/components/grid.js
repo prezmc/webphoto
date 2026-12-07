@@ -131,7 +131,7 @@ export class PhotoGrid {
         h('div.badges', this.showFavorites && p.favorite ? icon('heart', 'fav') : null,
           p.likes ? h('span.bcount', icon('like'), p.likes) : null,
           p.comments ? h('span.bcount', icon('comment'), p.comments) : null),
-        p.type === 'video' ? h('div.vbadge', duration(p.duration), icon('play')) : null);
+        p.type === 'video' ? h('div.vbadge', duration(p.duration), icon('play')) : p.live ? h('div.vbadge.live', { title: 'Live Photo' }, icon('live')) : null);
       this.tiles.set(p.id, t);
     }
     const sel = this.selected.has(p.id);
