@@ -13,6 +13,7 @@ import { forgetPhotos } from './smart.js';
 import { forgetFaces } from './faces.js';
 import { isWebPlayable } from './media.js';
 import { ensureTranscode, dropTranscode } from './video.js';
+import { removeSidecar } from './xmp.js';
 
 export function photoSummary(p) {
   const e = parseEdits(p.edits);
@@ -54,6 +55,7 @@ export function photoDetails(p, { publicView = false } = {}) {
     aperture: p.aperture,
     focalLength: p.focal_length,
     videoCodec: p.video_codec,
+    place: p.place_country ? [p.place_city, p.place_region, p.place_country].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(', ') : null,
     webPlayable: p.media_type === 'video' ? isWebPlayable(p) : undefined,
   };
   if (!publicView) {
@@ -190,6 +192,7 @@ export async function purgePhotos(rows) {
     forgetPhotos([p.id]);
     dropTranscode(p.id);
     forgetFaces([p.id]);
+    await removeSidecar(p);
     if (p.managed) await removeOriginal(p.rel_path).catch((e) => console.warn('[purge]', p.rel_path, e.message));
   }
 }

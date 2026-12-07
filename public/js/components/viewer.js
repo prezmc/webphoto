@@ -2,7 +2,7 @@
 import { h, icon, clear, longDate, timeOf, bytes, toast, toastError, popover, confirmDialog, downloadUrl, realDate, relTime, duration } from '../ui.js';
 import { get as apiGet, del } from '../api.js';
 import { get, patch, post, put } from '../api.js';
-import { exportDialog, addToAlbumDialog } from './dialogs.js';
+import { exportDialog, addToAlbumDialog, tagSuggestions } from './dialogs.js';
 import { openEditor } from './editor.js';
 
 /**
@@ -269,7 +269,7 @@ export function openViewer(opts) {
     if (d.camera) row('camera', d.camera, [d.aperture && `ƒ/${d.aperture}`, d.exposure, d.focalLength && `${Math.round(d.focalLength)} mm`, d.iso && `ISO ${d.iso}`].filter(Boolean).join(' · ') || d.lens);
     if (d.lens && d.camera) rows.at(-1).querySelector('.s')?.after(h('div.s', d.lens));
     if (d.gps) {
-      row('pin', `${d.gps.lat.toFixed(5)}, ${d.gps.lng.toFixed(5)}`, '');
+      row('pin', d.place || `${d.gps.lat.toFixed(5)}, ${d.gps.lng.toFixed(5)}`, d.place ? `${d.gps.lat.toFixed(4)}, ${d.gps.lng.toFixed(4)}` : '');
       rows.at(-1).querySelector('.t').after(mode === 'public'
         ? h('a.s', { href: `https://www.openstreetmap.org/?mlat=${d.gps.lat}&mlon=${d.gps.lng}#map=15/${d.gps.lat}/${d.gps.lng}`, target: '_blank', rel: 'noopener noreferrer' }, 'Show on map')
         : h('a.s', { href: `/map?lat=${d.gps.lat}&lng=${d.gps.lng}`, 'data-link': '' }, 'Show on map'));
@@ -293,9 +293,29 @@ export function openViewer(opts) {
       d.people?.length ? h('div', { style: { marginTop: '14px' } }, h('div.label', { style: { marginBottom: '8px' } }, 'People'),
         h('div.chips', d.people.map((pe) => h('a.chip.person-chip', { href: `/people/${pe.id}`, 'data-link': '' },
           h('img', { src: `/api/people/${pe.id}/thumb`, alt: '' }), pe.name || 'Add a name')))) : null,
+      owner ? tagsBox(p, d) : null,
       d.albums?.length ? h('div', { style: { marginTop: '14px' } }, h('div.label', { style: { marginBottom: '8px' } }, 'Albums'),
         h('div.chips', d.albums.map((a) => h('a.chip', { href: `/albums/${a.id}`, 'data-link': '' }, a.title)))) : null,
     ].filter(Boolean));
+  }
+
+  /** Tag chips (click to search, × to remove) and a box to add more. */
+  function tagsBox(p, d) {
+    const chips = h('div.chips');
+    const input = h('input.input.tag-input', { placeholder: 'Add a tag', list: 'wp-tag-list', maxlength: 60 });
+    const apply = async (body) => {
+      try { const r = await post('/api/tags/apply', { ids: [p.id], ...body }); d.tags = r.tags || []; draw(); } catch (e) { toastError(e); }
+    };
+    const draw = () => chips.replaceChildren(...(d.tags || []).map((t) => h('span.chip.tag-chip',
+      h('a', { href: `/search?tag=${t.id}`, 'data-link': '' }, `#${t.name}`),
+      h('button', { title: `Remove “${t.name}”`, 'aria-label': `Remove tag ${t.name}`, onClick: () => apply({ remove: [t.id] }) }, '×'))));
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && input.value.trim()) { const v = input.value; input.value = ''; apply({ add: v.split(',') }); }
+    });
+    draw();
+    tagSuggestions();
+    return h('div', { style: { marginTop: '14px' } }, h('div.label', { style: { marginBottom: '8px' } }, 'Tags'), chips, input);
   }
 
   async function toggleFav() {

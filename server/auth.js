@@ -50,9 +50,33 @@ export function destroySession(req, res) {
   res.clearCookie(SESSION_COOKIE, { path: '/' });
 }
 
-export function loadUser(req, _res, next) {
+// API keys: "Authorization: Bearer wpk_…" (or X-API-Key). Keys act as their user, but
+// never reach admin, account/security settings or the locked folder; 'read' keys can't change anything.
+export const API_KEY_PREFIX = 'wpk_';
+const API_KEY_BLOCKED = [/^\/api\/admin\b/, /^\/api\/auth\/(?!status$|me$)/, /^\/api\/locked\b/, /^\/api\/keys\b/];
+const READ_POSTS = [/^\/api\/photos\/(zip|summaries|exists)$/, /^\/api\/albums\/[^/]+\/zip$/];
+function loadApiKey(req, res, next) {
+  const auth = req.get('authorization') || '';
+  const key = auth.startsWith('Bearer ') ? auth.slice(7).trim() : (req.get('x-api-key') || '').trim();
+  if (!key.startsWith(API_KEY_PREFIX)) return next();
+  const row = db.prepare(`SELECT k.id AS kid, k.scope, k.expires_at AS kexp, k.last_used_at AS kused, u.* FROM api_keys k
+    JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?`).get(sha256(key));
+  if (!row || row.disabled || (row.kexp && row.kexp < now())) return res.status(401).json({ error: 'Invalid or expired API key' });
+  const path = req.originalUrl.split('?')[0];
+  if (API_KEY_BLOCKED.some((re) => re.test(path))) return res.status(403).json({ error: 'API keys cannot use this endpoint' });
+  if (row.scope !== 'full' && !['GET', 'HEAD'].includes(req.method) && !READ_POSTS.some((re) => re.test(path))) {
+    return res.status(403).json({ error: 'This API key is read-only' });
+  }
+  if (now() - (row.kused || 0) > 60000) db.prepare('UPDATE api_keys SET last_used_at = ?, last_ip = ? WHERE id = ?').run(now(), req.ip, row.kid);
+  req.user = publicUser(row);
+  Object.defineProperty(req.user, 'unlocked', { value: false, enumerable: false });
+  req.apiKey = { id: row.kid, scope: row.scope };
+  next();
+}
+
+export function loadUser(req, res, next) {
   const token = req.cookies?.[SESSION_COOKIE];
-  if (!token) return next();
+  if (!token) return loadApiKey(req, res, next);
   const row = db
     .prepare('SELECT s.id AS sid, s.last_seen_at, s.expires_at, s.unlocked_until, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?')
     .get(sha256(token));
@@ -84,6 +108,8 @@ export function requireAdmin(req, res, next) {
 const CSRF_EXEMPT = [/^\/photos\/zip$/, /^\/albums\/[^/]+\/zip$/];
 export function csrfGuard(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  // Bearer keys are never sent by browsers on their own, so they need no CSRF header.
+  if (req.apiKey) return next();
   if (CSRF_EXEMPT.some((re) => re.test(req.path))) return next();
   if (req.get('x-webphoto') !== '1') return res.status(403).json({ error: 'Request blocked (missing CSRF header)' });
   next();

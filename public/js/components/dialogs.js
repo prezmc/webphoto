@@ -211,3 +211,47 @@ export async function photoPicker({ title = 'Select photos', confirmLabel = 'Add
     requestAnimationFrame(() => grid.render());
   });
 }
+
+/** Keep a <datalist id="wp-tag-list"> of your tags for autocomplete in tag inputs. */
+let tagListAt = 0;
+export async function tagSuggestions(force = false) {
+  let list = document.getElementById('wp-tag-list');
+  if (!list) { list = h('datalist', { id: 'wp-tag-list' }); document.body.append(list); }
+  if (!force && Date.now() - tagListAt < 30000) return;
+  tagListAt = Date.now();
+  try {
+    const { tags } = await get('/api/tags');
+    list.replaceChildren(...tags.map((t) => h('option', { value: t.name })));
+  } catch {}
+}
+
+/** Add tags to (or remove tags from) several photos at once. */
+export async function tagDialog(ids, { onDone } = {}) {
+  let tags = [];
+  try { tags = (await get('/api/tags')).tags; } catch (e) { return toastError(e); }
+  tagSuggestions(true);
+  const input = h('input.input', { placeholder: 'Tag names, separated by commas', list: 'wp-tag-list', maxlength: 200 });
+  const run = async (body, msg) => {
+    try {
+      await post('/api/tags/apply', { ids, ...body });
+      m.close(); tagListAt = 0; toast(msg); onDone?.();
+    } catch (e) { toastError(e); }
+  };
+  const add = () => {
+    const names = input.value.split(',').map((s) => s.trim()).filter(Boolean);
+    if (!names.length) return input.focus();
+    run({ add: names }, `Tagged ${plural(ids.length, 'photo')} ${names.map((n) => `#${n}`).join(' ')}`);
+  };
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && add());
+  const existing = tags.length ? h('div.chips', tags.slice(0, 60).map((t) => h('span.chip.tag-chip',
+    h('a', { href: '#', onClick: (e) => { e.preventDefault(); input.value = input.value.trim() ? `${input.value.replace(/,\s*$/, '')}, ${t.name}` : t.name; input.focus(); } }, `#${t.name}`),
+    h('button', { title: `Remove #${t.name} from the selected photos`, onClick: () => run({ remove: [t.id] }, `Removed #${t.name} from ${plural(ids.length, 'photo')}`) }, '×')))) : null;
+  const m = openModal({
+    title: `Tag ${plural(ids.length, 'photo')}`,
+    body: h('div.stack',
+      h('div.row', input, h('button.btn.primary', { onClick: add }, icon('tag'), 'Add')),
+      existing ? h('div.label', 'Your tags — click to add, × to remove from these photos') : null,
+      existing),
+  });
+  setTimeout(() => input.focus(), 50);
+}

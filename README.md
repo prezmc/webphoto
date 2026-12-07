@@ -8,7 +8,7 @@ browsing stays fast even when the NAS is slow (or briefly offline).
 
 | Area | What you get |
 |---|---|
-| **Library** | Timeline grouped by day with a justified grid, infinite scroll, multi-select (click, shift-click range, select day, Ctrl/⌘-A), favorites, archive, trash with undo and auto-purge, search by file name, camera, lens, description, album or year |
+| **Library** | Timeline grouped by day with a justified grid, infinite scroll, multi-select (click, shift-click range, select day, Ctrl/⌘-A), favorites, archive, trash with undo and auto-purge, search by file name, camera, lens, description, album, tag, person, place or year, plus filters (tag, person, country, town, camera, type, date range, favourites) that live in the URL so you can bookmark them |
 | **Upload** | Drag-and-drop anywhere or pick files, 3 parallel uploads with progress, SHA-256 de-duplication, EXIF capture date, camera and GPS extraction |
 | **Viewer** | Full-screen viewer, progressive loading, zoom and pan (click, wheel, drag), swipe on touch, slideshow, info panel (EXIF, map link, albums, NAS path), editable descriptions, keyboard shortcuts (← → F E I Space Del Esc) |
 | **Editing** | Non-destructive: crop with aspect presets, rotate, flip, brightness, contrast, saturation, warmth, 10 filters. The preview uses the same colour math as the server, so what you see is what you save. Originals are never modified, and you can revert at any time. |
@@ -19,7 +19,13 @@ browsing stays fast even when the NAS is slow (or briefly offline).
 | **Smart search** | Local AI search: type “dog on the beach” or “snowy mountains” and get matching photos, even with no tags or captions. Runs fully offline in a separate `webphoto-ml` container using the CLIP model. Exact text matches (file name, camera, album) come first. |
 | **Formats** | JPEG, PNG, WebP, AVIF, GIF, TIFF, **HEIC/HEIF** (iPhone, decoded in-process) and **camera RAW** (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and more; embedded preview, or full decode with dcraw). Decoded sources are cached. |
 | **Video** | MP4, MOV, WebM, MKV, AVI, M4V, 3GP… Poster frames, duration, rotation and GPS from ffprobe; streaming with seeking; videos browsers can't play are converted to H.264 in the background and cached. Videos view and video search. |
-| **Places** | Map of everything with a location (Leaflet, clustered thumbnail markers), with an "In this area" grid that follows the map |
+| **Places** | Map of everything with a location (Leaflet, clustered thumbnail markers), with an "In this area" grid that follows the map. GPS positions are turned into town, region and country names offline (no lookups leave your server), shown in the info panel and searchable |
+| **Tags** | Your own labels: add them in a photo's info panel or to a whole selection, search and filter by them, and rename, merge or delete them in Settings |
+| **Folders** | Browse the library the way it is laid out on the NAS, folder by folder |
+| **Duplicates** | Finds exact and near-identical copies (resized, re-encoded or converted) and bursts of almost-identical shots. Pick the keeper, or accept the suggestions for all groups; albums, favourites, captions and locations are merged into the photo you keep |
+| **Live Photos** | An iPhone Live Photo's still and motion clip are paired into one item; the clip plays when you open the photo or hold the LIVE button |
+| **XMP sidecars** | Optional (Admin → Overview): captions, tags, favourites, albums, dates and places written to a standard `.xmp` file beside each original, for Lightroom, darktable, digiKam and others. Existing sidecars from other apps are read on import and never overwritten |
+| **API keys** | Read-only or read-and-write keys for scripts and other apps (`Authorization: Bearer wpk_…`), with optional expiry. Keys can't reach the locked folder, admin or account settings |
 | **People** | Local face detection and grouping (InsightFace in the `webphoto-ml` container). Name, merge, hide and fix groups; search by person name. |
 | **Memories** | "On this day" stories from earlier years and a daily "Revisit <month>", played as full-screen stories with a Ken Burns effect |
 | **Comments & likes** | In shared albums, members can like photos and comment on photos or the album; an Activity feed per album |
@@ -279,6 +285,10 @@ have no full-resolution original.
   required). Locked photos live on the NAS like any other photo; the lock hides
   them inside WebPhoto and is not file encryption.
 
+* **Place names** come from [GeoNames](https://www.geonames.org/) (towns of
+  1,000+ people, CC BY 4.0), bundled in `server/data/places.tsv.gz`. The nearest
+  town within 40 km is used.
+
 ## Backups
 
 * Back up `/data`, which holds the database: albums, edits, users and sharing.
@@ -287,9 +297,7 @@ have no full-resolution original.
 
 ## Limits and roadmap
 
-* Not built yet: Live Photos (the still and its video clip are imported as two
-  items), "find similar photos" and duplicate detection (the smart-search
-  embeddings could support both), shared partner libraries, and printing.
+* Not built yet: shared partner libraries and printing.
 * Videos can't be edited: crop, adjustments, filters and auto-enhance apply to
   photos only.
 * RAW files without dcraw use the camera's embedded JPEG preview, which on some

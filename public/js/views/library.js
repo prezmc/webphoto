@@ -2,7 +2,7 @@ import { h, icon, toast, toastError, confirmDialog, plural, postDownload } from 
 import { get, post, libraryUrls } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
-import { addToAlbumDialog } from '../components/dialogs.js';
+import { addToAlbumDialog, tagDialog } from '../components/dialogs.js';
 import { pickFiles, onUploaded } from '../components/upload.js';
 import { memoriesStrip } from '../components/memories.js';
 
@@ -13,9 +13,15 @@ const VIEWS = {
   trash: { title: 'Trash', empty: ['trash', 'Trash is empty', 'Deleted photos stay here for a while before being removed for good.'] },
   search: { empty: ['search', 'No results', 'Try a file name, camera, album name, person, description or a year like 2024.'] },
   videos: { title: 'Videos', empty: ['video', 'No videos yet', 'Upload videos from your phone or camera — they play right here.'] },
+  folder: { empty: ['folder', 'No photos directly in this folder', 'Open a subfolder above.'] },
 };
 
-export function libraryView(ctx, view, q = '') {
+/**
+ * opts.filters: extra /api/photos query params (search filters, folder);
+ * opts.header: element shown instead of the usual page heading;
+ * opts.quietEmpty: don't show the empty-state message.
+ */
+export function libraryView(ctx, view, q = '', opts = {}) {
   const cfg = VIEWS[view];
   let cursor = null, loading = false, done = false;
 
@@ -37,11 +43,12 @@ export function libraryView(ctx, view, q = '') {
     onSelect: (ids) => showSelection(ids),
   });
 
-  const title = view === 'search' ? `Results for “${q}”` : cfg.title;
+  const filtered = opts.filters && Object.keys(opts.filters).length;
+  const title = view === 'search' ? (q ? `Results for “${q}”` : filtered ? 'Filtered photos' : 'Search') : cfg.title;
   const sub = view === 'trash' ? `Photos in trash are deleted forever after ${ctx.status?.trashDays || 30} days.` : cfg.sub;
   const subEl = h('p', sub || '');
   if (!sub) subEl.classList.add('hidden');
-  const head = title || view === 'trash' ? h('div.page-head',
+  const head = opts.header ? h('div', opts.header, subEl) : title || view === 'trash' ? h('div.page-head',
     h('div.grow', h('h1', title), subEl),
     view === 'trash' ? h('button.btn', { onClick: emptyTrash }, icon('trash'), 'Empty trash') : null) : null;
   const emptyEl = h('div.empty.hidden', h('div.art', icon(cfg.empty[0])), h('h2', cfg.empty[1]), h('p', cfg.empty[2]),
@@ -49,15 +56,16 @@ export function libraryView(ctx, view, q = '') {
   const more = h('div.loading-more', h('div.spinner'));
   const sentinel = h('div.sentinel');
   const memEl = view === 'library' ? memoriesStrip(ctx) : null;
-  ctx.content.append(head || h('div', { style: { height: '8px' } }), memEl, emptyEl, grid.el, more, sentinel);
+  ctx.content.append(...[head || h('div', { style: { height: '8px' } }), memEl, opts.below, emptyEl, grid.el, more, sentinel].filter(Boolean));
 
   async function load() {
     if (loading || done) return;
     loading = true;
     more.classList.remove('hidden');
     try {
-      const qs = new URLSearchParams({ view: view === 'search' ? 'library' : view, limit: 200 });
+      const qs = new URLSearchParams({ view: view === 'search' || view === 'folder' ? 'library' : view, limit: 200 });
       if (q) qs.set('q', q);
+      for (const [k, v] of Object.entries(opts.filters || {})) qs.set(k, v);
       if (cursor) qs.set('cursor', cursor);
       const r = await get(`/api/photos?${qs}`);
       if (r.smart) {
@@ -72,7 +80,7 @@ export function libraryView(ctx, view, q = '') {
       grid.append(r.photos);
       cursor = r.nextCursor;
       done = !cursor;
-      emptyEl.classList.toggle('hidden', grid.photos.length > 0);
+      emptyEl.classList.toggle('hidden', grid.photos.length > 0 || !!opts.quietEmpty);
     } catch (e) { toastError(e); done = true; } finally {
       loading = false;
       more.classList.toggle('hidden', done);
@@ -97,6 +105,7 @@ export function libraryView(ctx, view, q = '') {
     const removeLocal = (list) => grid.remove(list);
     const A = {
       album: { icon: 'image_plus', label: 'Add to album', onClick: () => addToAlbumDialog(ids, { onDone: () => grid.clearSelection() }) },
+      tag: { icon: 'tag', label: 'Tag', onClick: () => tagDialog([...ids], { onDone: () => grid.clearSelection() }) },
       fav: { icon: 'heart', label: 'Favorite', onClick: async () => {
         const allFav = ids.every((id) => grid.photos.find((p) => p.id === id)?.favorite);
         await batch(allFav ? 'unfavorite' : 'favorite', ids);
@@ -134,8 +143,8 @@ export function libraryView(ctx, view, q = '') {
       } },
     };
     const set = view === 'trash' ? [A.restore, A.purge]
-      : view === 'archive' ? [A.album, A.download, A.unarchive, A.trash]
-      : [A.album, A.fav, A.download, A.archive, A.lock, A.trash];
+      : view === 'archive' ? [A.album, A.tag, A.download, A.unarchive, A.trash]
+      : [A.album, A.tag, A.fav, A.download, A.archive, A.lock, A.trash];
     ctx.setSelection({ count: ids.length, actions: set, onClear: () => grid.clearSelection(), onSelectAll: () => grid.selectAll() });
   }
 

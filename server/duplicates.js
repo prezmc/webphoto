@@ -11,6 +11,7 @@ import { db, now } from './db.js';
 import { getDerivative, renderQueue } from './cache.js';
 import { storageHealth } from './storage.js';
 import { embeddingOf } from './smart.js';
+import { nudgeGeocoder } from './geocode.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS duplicate_dismissed (
   owner_id INTEGER NOT NULL,
@@ -170,6 +171,8 @@ export function resolveGroup(ownerId, keepId, trashIds) {
     }
     db.prepare('UPDATE photos SET favorite = ?, description = ?, gps_lat = ?, gps_lng = ? WHERE id = ?')
       .run(k.favorite, k.description, k.gps_lat, k.gps_lng, keep.id);
+    if (keep.gps_lat == null && k.gps_lat != null) db.prepare('UPDATE photos SET place_country = NULL WHERE id = ?').run(keep.id);
   })();
+  nudgeGeocoder();
   return n;
 }

@@ -193,12 +193,58 @@ addColumn('sessions', 'unlocked_until', 'INTEGER');
 addColumn('users', 'lock_pin_hash', 'TEXT');
 // Readable URL name for public galleries (/g/<slug>); NULL unless the album is public.
 addColumn('albums', 'slug', 'TEXT');
+// Tags: your own labels on photos.
+db.exec(`CREATE TABLE IF NOT EXISTS tags (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL COLLATE NOCASE,
+  created_at INTEGER NOT NULL,
+  UNIQUE (owner_id, name)
+);
+CREATE TABLE IF NOT EXISTS photo_tags (
+  photo_id TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  PRIMARY KEY (photo_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS idx_photo_tags_tag ON photo_tags(tag_id);`);
+// Place names from GPS (offline GeoNames lookup); place_country '' = no town nearby.
+addColumn('photos', 'place_city', 'TEXT');
+addColumn('photos', 'place_region', 'TEXT');
+addColumn('photos', 'place_country', 'TEXT');
 // Perceptual fingerprint (64-bit dHash, hex) for the duplicate finder.
 addColumn('photos', 'dhash', 'TEXT');
 // Live Photos: the motion clip's row points at its still photo and is hidden from the timeline.
 addColumn('photos', 'live_photo_id', 'TEXT');
 addColumn('photos', 'live_video_id', 'TEXT'); // on the still: its clip
 db.exec('CREATE INDEX IF NOT EXISTS idx_photos_live ON photos(live_photo_id) WHERE live_photo_id IS NOT NULL');
+// API keys for scripts and other apps (Bearer auth). Stored hashed; shown once.
+db.exec(`CREATE TABLE IF NOT EXISTS api_keys (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  prefix TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'read',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER,
+  last_used_at INTEGER,
+  last_ip TEXT
+);`);
+// XMP sidecar needs (re)writing.
+addColumn('photos', 'xmp_dirty', 'INTEGER NOT NULL DEFAULT 1');
+// Any change to what a sidecar holds marks it for rewriting, whichever code path made it.
+db.exec(`
+CREATE TRIGGER IF NOT EXISTS xmp_photo_upd AFTER UPDATE OF description, favorite, archived, taken_at, gps_lat, gps_lng, place_country, deleted_at ON photos
+  BEGIN UPDATE photos SET xmp_dirty = 1 WHERE id = NEW.id; END;
+CREATE TRIGGER IF NOT EXISTS xmp_tag_ins AFTER INSERT ON photo_tags BEGIN UPDATE photos SET xmp_dirty = 1 WHERE id = NEW.photo_id; END;
+CREATE TRIGGER IF NOT EXISTS xmp_tag_del AFTER DELETE ON photo_tags BEGIN UPDATE photos SET xmp_dirty = 1 WHERE id = OLD.photo_id; END;
+CREATE TRIGGER IF NOT EXISTS xmp_tag_ren AFTER UPDATE OF name ON tags
+  BEGIN UPDATE photos SET xmp_dirty = 1 WHERE id IN (SELECT photo_id FROM photo_tags WHERE tag_id = NEW.id); END;
+CREATE TRIGGER IF NOT EXISTS xmp_album_ins AFTER INSERT ON album_photos BEGIN UPDATE photos SET xmp_dirty = 1 WHERE id = NEW.photo_id; END;
+CREATE TRIGGER IF NOT EXISTS xmp_album_del AFTER DELETE ON album_photos BEGIN UPDATE photos SET xmp_dirty = 1 WHERE id = OLD.photo_id; END;
+CREATE TRIGGER IF NOT EXISTS xmp_album_ren AFTER UPDATE OF title ON albums
+  BEGIN UPDATE photos SET xmp_dirty = 1 WHERE id IN (SELECT photo_id FROM album_photos WHERE album_id = NEW.id); END;
+`);
 // Which photo details public/link viewers see (JSON; NULL = defaults).
 addColumn('albums', 'share_meta', 'TEXT');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_slug ON albums(slug) WHERE slug IS NOT NULL');

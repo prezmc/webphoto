@@ -1,5 +1,5 @@
 import { h, icon, toast, toastError, openModal, confirmDialog, bytes, relTime, realDate, plural, switchEl } from '../ui.js';
-import { get, post, patch, del } from '../api.js';
+import { get, post, patch, put, del } from '../api.js';
 
 export async function adminView(ctx) {
   let tab = new URLSearchParams(location.search).get('tab') || (location.hash === '#watch' ? 'library' : 'overview');
@@ -65,6 +65,7 @@ export async function adminView(ctx) {
           } }, icon('trash'), 'Clear cache')))),
       h('div.grid-2', smartCard(s.smart), facesCard(s.faces)),
       mediaCard(s.media),
+      xmpCard(s.xmp),
       h('section.card',
         h('div.row', icon('shield'), h('h3.grow', 'Security')),
         h('div.kv',
@@ -73,6 +74,21 @@ export async function adminView(ctx) {
           h('span.k', 'Trash retention'), h('span', `${s.settings.trashDays} days`),
           h('span.k', 'Max upload'), h('span', `${s.settings.maxUploadMB} MB per file`))),
     ));
+  }
+
+  function xmpCard(x) {
+    const modes = [['off', 'Off'], ['managed', 'Uploaded photos'], ['all', 'All photos']];
+    const seg = h('div.seg', modes.map(([k, l]) => h('button', { class: x.mode === k ? 'on' : '', onClick: async () => {
+      if (k === 'all' && !(await confirmDialog({ title: 'Write sidecars next to all photos?', message: 'WebPhoto will add a small .xmp file beside photos it indexed from your own folders too. It never overwrites .xmp files written by other apps (e.g. Lightroom).', confirmLabel: 'Write sidecars' }))) return;
+      try { await put('/api/admin/xmp', { mode: k }); toast(k === 'off' ? 'XMP sidecars off' : 'Writing XMP sidecars in the background'); draw(); } catch (e) { toastError(e); }
+    } }, l)));
+    const state = x.mode === 'off' ? 'Not writing sidecars'
+      : [`${x.written.toLocaleString()} written`, x.pending && `${x.pending.toLocaleString()} waiting`, x.skippedForeign && `${x.skippedForeign} left alone (made by another app)`, x.failed && `${x.failed} failed`].filter(Boolean).join(' · ');
+    return h('section.card',
+      h('div.row', icon('file'), h('h3.grow', 'XMP sidecars')),
+      h('p.muted', { style: { margin: 0 } }, 'Save captions, tags, favourites, albums, dates and places in a standard .xmp file beside each original on the NAS, so other photo apps (Lightroom, darktable, digiKam…) see them too, and they survive without WebPhoto.'),
+      h('div', seg),
+      h('div.muted.small', state));
   }
 
   async function users() {

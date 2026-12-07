@@ -342,6 +342,23 @@ textarea.input { height: auto; min-height: 84px; padding: 10px 14px; resize: ver
 .info textarea:focus { box-shadow: none; border-color: var(--accent); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { padding: 5px 12px; border-radius: 99px; background: var(--surface-2); font-size: 12px; font-weight: 550; color: var(--text-2); cursor: pointer; }
+.tag-chip { display: inline-flex; align-items: center; gap: 2px; padding-right: 4px; }
+.tag-chip a { color: inherit; }
+.tag-chip button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 99px; }
+.tag-chip button:hover { color: var(--danger, #d33); }
+.info .tag-input { margin-top: 8px; padding: 6px 10px; font-size: 13px; }
+
+/* ---------- Search filters & folders ---------- */
+.filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
+.filter-bar select, .filter-bar input { width: auto; padding: 6px 10px; font-size: 13px; min-width: 0; max-width: 220px; }
+.filter-bar .chip.on { background: var(--accent); color: #fff; }
+.folder-crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: var(--muted); font-size: 14px; margin-bottom: 14px; }
+.folder-crumbs a { color: var(--text-2); font-weight: 600; }
+.folder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; margin-bottom: 22px; }
+.folder-card { display: block; border-radius: 12px; overflow: hidden; background: var(--surface-2); color: inherit; }
+.folder-card .cover { aspect-ratio: 4 / 3; background: var(--surface-3, var(--border)) center / cover no-repeat; display: grid; place-items: center; color: var(--muted); }
+.folder-card .meta { padding: 8px 10px; }
+.folder-card .meta b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- Editor ---------- */
 .editor { position: fixed; inset: 0; z-index: 200; background: #0c0d10; color: #e9ecf2; display: grid; grid-template-columns: 1fr 340px; grid-template-rows: 60px 1fr; animation: fade .18s; }
@@ -632,3 +649,5 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .viewer .livebtn { width: auto; padding: 0 10px; gap: 5px; font-size: 12px; font-weight: 700; letter-spacing: .06em; }
 .tile .vbadge.live { padding: 4px; }
 .tile .vbadge.live svg.icon { width: 16px; height: 16px; }
+.search .filter-btn { width: 32px; height: 32px; margin-right: -6px; color: var(--muted); }
+.search .filter-btn:hover { color: var(--text); }

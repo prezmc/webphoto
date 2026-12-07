@@ -11,6 +11,8 @@ import { peopleView, personView } from './views/people.js';
 import { lockedView } from './views/locked.js';
 import { backupView } from './views/backup.js';
 import { duplicatesView } from './views/duplicates.js';
+import { foldersView } from './views/folders.js';
+import { filterBar, readFilters } from './components/filters.js';
 import { pickFiles, installDropZone, onUploaded } from './components/upload.js';
 
 const root = document.getElementById('app');
@@ -118,7 +120,11 @@ async function route() {
     if (path === '/backup') return await backupView(ctx);
     if (path === '/trash') return libraryView(ctx, 'trash');
     if (path === '/duplicates') return await duplicatesView(ctx);
-    if (path === '/search') return libraryView(ctx, 'search', q.get('q') || '');
+    if (path === '/search') {
+      const filters = readFilters(q);
+      return libraryView(ctx, 'search', q.get('q') || '', { filters, below: filterBar(ctx, q.get('q') || '', filters) });
+    }
+    if (path === '/folders') return await foldersView(ctx, q.get('path') || '');
     if (path === '/albums') return await albumsView(ctx);
     if ((m = path.match(/^\/albums\/([\w-]+)$/))) return await albumView(ctx, m[1]);
     if (path === '/settings') return await settingsView(ctx, app);
@@ -140,6 +146,7 @@ function buildShell() {
     navItem('/albums', 'album', 'Albums'),
     peopleLink,
     navItem('/map', 'map', 'Places'),
+    navItem('/folders', 'folder', 'Folders'),
     navItem('/favorites', 'heart', 'Favorites'),
     navItem('/videos', 'video', 'Videos'),
     navItem('/explore', 'compass', 'Public galleries'),
@@ -157,7 +164,8 @@ function buildShell() {
   const search = h('input', { type: 'search', placeholder: app.status.smartSearch ? 'Search anything — “dog on the beach”, “snowy mountains”, 2024…' : 'Search your photos', 'aria-label': 'Search' });
   const searchForm = h('form.search', {
     onSubmit: (e) => { e.preventDefault(); const v = search.value.trim(); if (v) navigate(`/search?q=${encodeURIComponent(v)}`); else navigate('/'); },
-  }, icon('search'), search);
+  }, icon('search'), search,
+    h('a.icon-btn.filter-btn', { href: '/search', 'data-link': '', title: 'Filter by tag, person, place, camera, date…', 'aria-label': 'Filters' }, icon('filter')));
   const avatar = h('button.avatar', { title: 'Account' });
   avatar.addEventListener('click', () => popover(avatar, [
     { icon: 'sliders', label: 'Settings', onClick: () => navigate('/settings') },

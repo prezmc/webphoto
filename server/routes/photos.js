@@ -18,6 +18,7 @@ import { smartReady, smartSearch, nudgeIndexer } from '../smart.js';
 import { ingestFile } from '../ingest.js';
 import { prewarm } from '../prewarm.js';
 import { clipsOf } from '../live.js';
+import { tagsOf } from './tags.js';
 
 const upload = multer({
   dest: path.join(config.cacheDir, 'tmp'),
@@ -29,12 +30,54 @@ r.use(requireAuth);
 
 const requireUnlocked = (req) => { if (!req.user.unlocked) throw httpError(423, 'Locked folder is locked', { locked: true }); };
 
+const toTime = (v, endOfDay) => {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return Date.parse(`${v}T00:00:00Z`) + (endOfDay ? 86400000 - 1 : 0);
+  return Number.isFinite(+v) && v !== '' ? +v : null;
+};
+const many = (v) => (Array.isArray(v) ? v : v == null || v === '' ? [] : String(v).split(',')).map(String).filter(Boolean).slice(0, 20);
+
+/** Search filters shared by the photo list and the facets endpoint. Returns true if any applied. */
+function applyFilters(qs, ownerId, where, params) {
+  let any = false;
+  for (const t of many(qs.tag)) {
+    any = true;
+    where.push('id IN (SELECT pt.photo_id FROM photo_tags pt JOIN tags t ON t.id = pt.tag_id WHERE t.owner_id = ? AND (t.id = ? OR t.name = ?))');
+    params.push(ownerId, /^\d+$/.test(t) ? +t : -1, t);
+  }
+  for (const pid of many(qs.person)) {
+    any = true;
+    where.push('id IN (SELECT f.photo_id FROM faces f JOIN people pe ON pe.id = f.person_id WHERE pe.owner_id = ? AND pe.id = ?)');
+    params.push(ownerId, +pid || -1);
+  }
+  if (qs.country) { any = true; where.push('place_country = ?'); params.push(String(qs.country)); }
+  if (qs.city) { any = true; where.push('place_city = ?'); params.push(String(qs.city)); }
+  if (qs.camera) { any = true; where.push("TRIM(COALESCE(camera_make, '') || ' ' || COALESCE(camera_model, '')) = ?"); params.push(String(qs.camera)); }
+  const from = qs.from != null ? toTime(String(qs.from), false) : null;
+  const to = qs.to != null ? toTime(String(qs.to), true) : null;
+  if (from != null) { any = true; where.push('taken_at >= ?'); params.push(from); }
+  if (to != null) { any = true; where.push('taken_at <= ?'); params.push(to); }
+  if (qs.type === 'photo') { any = true; where.push("media_type = 'image'"); }
+  else if (qs.type === 'video') { any = true; where.push("media_type = 'video'"); }
+  else if (qs.type === 'live') { any = true; where.push('live_video_id IS NOT NULL'); }
+  if (qs.fav === '1' || qs.fav === 'true') { any = true; where.push('favorite = 1'); }
+  if (qs.folder != null && qs.folder !== '') {
+    any = true;
+    const clean = String(qs.folder).replace(/^\/+|\/+$/g, '');
+    const prefix = clean ? `${clean}/` : '';
+    where.push("substr(rel_path, 1, ?) = ?"); params.push(prefix.length, prefix);
+    if (qs.direct === '1') { where.push("instr(substr(rel_path, ?), '/') = 0"); params.push(prefix.length + 1); }
+  }
+  return any;
+}
+
 r.get('/', async (req, res) => {
   const view = String(req.query.view || 'library');
   const q = String(req.query.q || '').trim().slice(0, 100);
   const limit = Math.min(500, Math.max(1, +req.query.limit || 200));
   const where = ['owner_id = ?', 'live_photo_id IS NULL'];
   const params = [req.user.id];
+  const fWhere = [], fParams = [];
+  const hasFilters = applyFilters(req.query, req.user.id, fWhere, fParams);
 
   if (view === 'locked') {
     requireUnlocked(req);
@@ -47,18 +90,21 @@ r.get('/', async (req, res) => {
       if (view === 'archive') where.push('archived = 1');
       else if (view === 'favorites') where.push('favorite = 1');
       else if (view === 'videos') where.push("media_type = 'video'");
-      else if (!q) where.push('archived = 0');
+      else if (!q && !hasFilters) where.push('archived = 0');
     }
   }
   if (q && view !== 'locked') {
     const like = escapeLike(q);
     where.push(`(filename LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR camera_make LIKE ? ESCAPE '\\'
+      OR place_city LIKE ? ESCAPE '\\' OR place_region LIKE ? ESCAPE '\\' OR place_country LIKE ? ESCAPE '\\'
       OR camera_model LIKE ? ESCAPE '\\' OR lens LIKE ? ESCAPE '\\' OR strftime('%Y', taken_at / 1000, 'unixepoch') = ?
       OR id IN (SELECT ap.photo_id FROM album_photos ap JOIN albums a ON a.id = ap.album_id WHERE a.owner_id = ? AND a.title LIKE ? ESCAPE '\\')
       OR id IN (SELECT f.photo_id FROM faces f JOIN people pe ON pe.id = f.person_id WHERE pe.owner_id = ? AND pe.name LIKE ? ESCAPE '\\')
+      OR id IN (SELECT pt.photo_id FROM photo_tags pt JOIN tags t ON t.id = pt.tag_id WHERE t.owner_id = ? AND t.name LIKE ? ESCAPE '\\')
       OR (? = 1 AND media_type = 'video'))`);
-    params.push(like, like, like, like, like, q, req.user.id, like, req.user.id, like, /^videos?$/i.test(q) ? 1 : 0);
+    params.push(like, like, like, like, like, like, like, like, q, req.user.id, like, req.user.id, like, req.user.id, like, /^videos?$/i.test(q) ? 1 : 0);
   }
+  where.push(...fWhere); params.push(...fParams);
   if (req.query.cursor) {
     const [t, id] = String(req.query.cursor).split('_');
     where.push('(taken_at < ? OR (taken_at = ? AND id < ?))');
@@ -72,11 +118,12 @@ r.get('/', async (req, res) => {
     try { ranked = await smartSearch(req.user.id, q, { minScore: exact.length ? 0.26 : 0 }); } catch (e) { console.warn('[smart] search failed:', e.message); }
     if (ranked) {
       const seen = new Set(exact.map((p) => p.id));
-      const byId = db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0 AND live_photo_id IS NULL');
+      const byId = db.prepare(`SELECT * FROM photos WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0 AND live_photo_id IS NULL
+        ${fWhere.length ? `AND ${fWhere.join(' AND ')}` : ''}`);
       const similar = [];
       for (const { id, score } of ranked) {
         if (seen.has(id)) continue;
-        const p = byId.get(id, req.user.id);
+        const p = byId.get(id, req.user.id, ...fParams);
         if (p) similar.push({ ...photoSummary(p), score: +score.toFixed(3) });
       }
       return res.json({ photos: [...exact.map(photoSummary), ...similar], nextCursor: null, smart: true, exactCount: exact.length });
@@ -86,6 +133,47 @@ r.get('/', async (req, res) => {
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
   res.json({ photos: page.map(photoSummary), nextCursor: rows.length > limit ? `${last.taken_at}_${last.id}` : null });
+});
+
+/** What the search filters can offer: tags, named people, places, cameras, years. */
+r.get('/facets', (req, res) => {
+  const u = req.user.id;
+  const base = 'owner_id = ? AND deleted_at IS NULL AND locked = 0 AND live_photo_id IS NULL';
+  res.json({
+    tags: db.prepare(`SELECT t.id, t.name, COUNT(p.id) AS count FROM tags t JOIN photo_tags pt ON pt.tag_id = t.id
+      JOIN photos p ON p.id = pt.photo_id AND p.deleted_at IS NULL AND p.locked = 0 WHERE t.owner_id = ? GROUP BY t.id ORDER BY t.name`).all(u),
+    people: db.prepare(`SELECT pe.id, pe.name, COUNT(DISTINCT f.photo_id) AS count FROM people pe JOIN faces f ON f.person_id = pe.id
+      JOIN photos p ON p.id = f.photo_id AND p.deleted_at IS NULL AND p.locked = 0
+      WHERE pe.owner_id = ? AND pe.hidden = 0 AND pe.name IS NOT NULL GROUP BY pe.id ORDER BY pe.name`).all(u),
+    countries: db.prepare(`SELECT place_country AS name, COUNT(*) AS count FROM photos WHERE ${base} AND place_country != ''
+      GROUP BY place_country ORDER BY count DESC`).all(u),
+    cities: db.prepare(`SELECT place_city AS name, place_country AS country, COUNT(*) AS count FROM photos WHERE ${base} AND place_city IS NOT NULL AND place_city != ''
+      GROUP BY place_city, place_country ORDER BY count DESC LIMIT 300`).all(u),
+    cameras: db.prepare(`SELECT TRIM(COALESCE(camera_make, '') || ' ' || COALESCE(camera_model, '')) AS name, COUNT(*) AS count FROM photos
+      WHERE ${base} AND (camera_make IS NOT NULL OR camera_model IS NOT NULL) GROUP BY name ORDER BY count DESC LIMIT 100`).all(u),
+    years: db.prepare(`SELECT strftime('%Y', taken_at / 1000, 'unixepoch') AS name, COUNT(*) AS count FROM photos WHERE ${base}
+      GROUP BY name ORDER BY name DESC`).all(u),
+  });
+});
+
+/** Folder view: the subfolders of a path on the storage share, with counts and a cover photo. */
+r.get('/folders', (req, res) => {
+  const at = String(req.query.path || '').replace(/^\/+|\/+$/g, '');
+  const prefix = at ? `${at}/` : '';
+  const rows = db.prepare(`SELECT id, version, rel_path, taken_at FROM photos WHERE owner_id = ? AND deleted_at IS NULL AND locked = 0
+    AND live_photo_id IS NULL AND substr(rel_path, 1, ?) = ? ORDER BY taken_at DESC`).all(req.user.id, prefix.length, prefix);
+  const folders = new Map();
+  let here = 0;
+  for (const p of rows) {
+    const rest = p.rel_path.slice(prefix.length);
+    const slash = rest.indexOf('/');
+    if (slash < 0) { here++; continue; }
+    const name = rest.slice(0, slash);
+    const f = folders.get(name);
+    if (f) f.count++;
+    else folders.set(name, { name, path: prefix + name, count: 1, coverId: p.id, coverVersion: p.version, latest: p.taken_at });
+  }
+  res.json({ path: at, photoCount: here, folders: [...folders.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) });
 });
 
 r.get('/stats', (req, res) => {
@@ -219,7 +307,7 @@ r.get('/:id', (req, res) => {
   const details = photoDetails(p, { publicView: !isOwner });
   const people = isOwner ? db.prepare(`SELECT DISTINCT pe.id, pe.name FROM faces f JOIN people pe ON pe.id = f.person_id
     WHERE f.photo_id = ? AND pe.hidden = 0 ORDER BY pe.name IS NULL, pe.name`).all(p.id) : [];
-  res.json({ photo: { ...details, albums, people, ownerName: owner?.display_name, isOwner } });
+  res.json({ photo: { ...details, albums, people, tags: isOwner ? tagsOf(p.id) : [], ownerName: owner?.display_name, isOwner } });
 });
 
 r.patch('/:id', (req, res) => {

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { config } from '../config.js';
-import { db, now, audit, httpError } from '../db.js';
+import { db, now, audit, httpError, setSetting } from '../db.js';
+import { sidecarStats, sidecarModeChanged } from '../xmp.js';
 import { requireAdmin, hashPassword, validatePassword, validateUsername, publicUser } from '../auth.js';
 import { storageHealth, checkStorage, diskUsage } from '../storage.js';
 import { cacheStats, clearCache } from '../cache.js';
@@ -33,8 +34,19 @@ r.get('/status', async (_req, res) => {
     faces: facesStatus(),
     media: { ...tools, videoCache: await videoCacheStats() },
     library: { ...lib, albums: db.prepare('SELECT COUNT(*) AS n FROM albums').get().n, users: db.prepare('SELECT COUNT(*) AS n FROM users').get().n },
+    xmp: sidecarStats(),
     settings: { maxUploadMB: config.maxUploadBytes / 1048576, trashDays: config.trashDays, sessionDays: config.sessionDays, cookieSecure: config.cookieSecure },
   });
+});
+
+// XMP sidecars next to originals: 'off' | 'managed' | 'all'.
+r.put('/xmp', (req, res) => {
+  const mode = String(req.body?.mode || '');
+  if (!['off', 'managed', 'all'].includes(mode)) throw httpError(400, 'Unknown mode');
+  setSetting('xmp_sidecars', mode);
+  sidecarModeChanged();
+  audit(req, 'xmp_sidecars', mode);
+  res.json({ xmp: sidecarStats() });
 });
 
 r.post('/smart/rebuild', (req, res) => {

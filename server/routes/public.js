@@ -61,7 +61,7 @@ function publicPhoto(a, p, { details = false } = {}) {
   const d = photoDetails(p, { publicView: true });
   Object.assign(out, { mime: d.mime, size: d.size, webPlayable: d.webPlayable, description: m.caption ? d.description : null });
   if (m.camera) Object.assign(out, { camera: d.camera, lens: d.lens, iso: d.iso, exposure: d.exposure, aperture: d.aperture, focalLength: d.focalLength, videoCodec: d.videoCodec });
-  if (m.location && p.gps_lat != null && p.gps_lng != null) out.gps = { lat: p.gps_lat, lng: p.gps_lng };
+  if (m.location && p.gps_lat != null && p.gps_lng != null) { out.gps = { lat: p.gps_lat, lng: p.gps_lng }; out.place = d.place; }
   return out;
 }
 /** File name used for downloads: the real one, or a neutral one when file names are hidden. */

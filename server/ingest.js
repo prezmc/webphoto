@@ -3,7 +3,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { db, now, newId, httpError } from './db.js';
-import { storeOriginal } from './storage.js';
+import { storeOriginal, resolveSafe } from './storage.js';
 import { readMetadata, render, VARIANTS } from './imaging.js';
 import { primeDerivative, primeSource, decodeSource, renderQueue } from './cache.js';
 import { mediaKind, probeVideo, videoMime, tools } from './media.js';
@@ -12,6 +12,8 @@ import { nudgeIndexer } from './smart.js';
 import { prewarm } from './prewarm.js';
 import { dhash } from './duplicates.js';
 import { pairLive } from './live.js';
+import { nudgeGeocoder } from './geocode.js';
+import { readSidecar } from './xmp.js';
 
 export class UnsupportedMedia extends Error {}
 
@@ -77,9 +79,28 @@ export async function ingestFile({ file, owner, name, inPlace = null, fallbackTi
   if (meta.mediaType === 'image') {
     try { row.dhash = await dhash(a.thumb); db.prepare('UPDATE photos SET dhash = ? WHERE id = ?').run(row.dhash, id); } catch {}
   }
+  if (inPlace) await adoptSidecar(row, owner.id).catch(() => {});
   const paired = pairLive(row);
+  nudgeGeocoder();
   prewarm(row.id);
   nudgeIndexer();
   if (paired) Object.assign(row, db.prepare('SELECT * FROM photos WHERE id = ?').get(id));
   return { row, duplicate: false };
+}
+
+/** Files indexed in place may already have an .xmp beside them (another app's, or ours
+ *  from before a database restore): take over its caption, tags and rating. */
+async function adoptSidecar(row, ownerId) {
+  const x = await readSidecar(resolveSafe(row.rel_path));
+  if (!x) return;
+  if (x.description) db.prepare('UPDATE photos SET description = ? WHERE id = ?').run(x.description.slice(0, 2000), row.id);
+  if (x.favorite) db.prepare('UPDATE photos SET favorite = 1 WHERE id = ?').run(row.id);
+  for (const name of x.tags.slice(0, 50)) {
+    const n = name.replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!n) continue;
+    db.prepare('INSERT OR IGNORE INTO tags (owner_id, name, created_at) VALUES (?, ?, ?)').run(ownerId, n, now());
+    const t = db.prepare('SELECT id FROM tags WHERE owner_id = ? AND name = ?').get(ownerId, n);
+    db.prepare('INSERT OR IGNORE INTO photo_tags (photo_id, tag_id) VALUES (?, ?)').run(row.id, t.id);
+  }
+  Object.assign(row, db.prepare('SELECT * FROM photos WHERE id = ?').get(row.id));
 }

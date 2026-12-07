@@ -25,6 +25,7 @@ import { db, now, newId } from './db.js';
 import { resolveSafe, storageHealth } from './storage.js';
 import { ALL_EXT, VIDEO_EXT } from './media.js';
 import { ingestFile } from './ingest.js';
+import { nudgeGeocoder } from './geocode.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS takeout_files (
   owner_id INTEGER NOT NULL,
@@ -346,4 +347,5 @@ function applySidecar(row, sc) {
   if (sc.favorite && !row.favorite) sets.push('favorite = 1');
   if (sc.archived && !row.archived) sets.push('archived = 1');
   if (sets.length) db.prepare(`UPDATE photos SET ${sets.join(', ')} WHERE id = ?`).run(...vals, row.id);
+  if (sets.some((s) => s.startsWith('gps_lat'))) { db.prepare('UPDATE photos SET place_country = NULL WHERE id = ?').run(row.id); nudgeGeocoder(); }
 }

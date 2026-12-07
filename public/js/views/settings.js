@@ -1,4 +1,4 @@
-import { h, icon, toast, toastError, openModal, relTime, confirmDialog } from '../ui.js';
+import { h, icon, toast, toastError, openModal, relTime, confirmDialog, promptDialog, copyText, plural, realDate } from '../ui.js';
 import { get, post, patch, del } from '../api.js';
 
 function card(ic, title, sub, ...body) {
@@ -94,6 +94,81 @@ export async function settingsView(ctx, app) {
   }
   wrap.append(card('monitor', 'Active sessions', 'Devices currently signed in to your account.', sessBody));
   loadSessions();
+
+  // Tags
+  const tagBody = h('div');
+  async function loadTags() {
+    try {
+      const { tags } = await get('/api/tags');
+      if (!tags.length) return tagBody.replaceChildren(h('p.muted', { style: { margin: 0 } }, 'No tags yet. Select photos and choose the tag button, or add tags in a photo’s info panel.'));
+      tagBody.replaceChildren(h('table.tbl', h('tbody', tags.map((t) => h('tr',
+        h('td', h('a', { href: `/search?tag=${t.id}`, 'data-link': '' }, `#${t.name}`)),
+        h('td.muted', plural(t.count, 'photo')),
+        h('td', { style: { textAlign: 'right', whiteSpace: 'nowrap' } },
+          h('button.btn.sm', { onClick: async () => {
+            const name = await promptDialog({ title: 'Rename tag', label: 'Name (an existing tag’s name merges the two)', value: t.name, confirmLabel: 'Rename' });
+            if (!name || name === t.name) return;
+            try { const r = await patch(`/api/tags/${t.id}`, { name }); toast(r.merged ? `Merged into #${name}` : 'Tag renamed'); loadTags(); } catch (e) { toastError(e); }
+          } }, 'Rename'), ' ',
+          h('button.btn.sm', { onClick: async () => {
+            if (!(await confirmDialog({ title: `Delete #${t.name}?`, message: `The tag is removed from ${plural(t.count, 'photo')}. The photos are not deleted.`, confirmLabel: 'Delete tag', danger: true }))) return;
+            try { await del(`/api/tags/${t.id}`); loadTags(); } catch (e) { toastError(e); }
+          } }, 'Delete')))))));
+    } catch (e) { toastError(e); }
+  }
+  wrap.append(card('tag', 'Tags', 'Your own labels for photos. Search and filter by them.', tagBody));
+  loadTags();
+
+  // API keys
+  const keyBody = h('div');
+  async function loadKeys() {
+    try {
+      const { keys } = await get('/api/keys');
+      keyBody.replaceChildren(
+        keys.length ? h('table.tbl', h('thead', h('tr', h('th', 'Name'), h('th', 'Access'), h('th', 'Last used'), h('th', ''))),
+          h('tbody', keys.map((k) => h('tr',
+            h('td', h('div', k.name), h('div.muted.small.mono', `${k.prefix}…`)),
+            h('td', h('span.badge', k.scope === 'full' ? 'Read & write' : 'Read only'), k.expiresAt ? h('div.muted.small', `${k.expiresAt < Date.now() ? 'Expired' : 'Expires'} ${realDate(k.expiresAt)}`) : null),
+            h('td.muted', k.lastUsedAt ? relTime(k.lastUsedAt) : 'Never'),
+            h('td', { style: { textAlign: 'right' } }, h('button.btn.sm', { onClick: async () => {
+              if (!(await confirmDialog({ title: `Revoke “${k.name}”?`, message: 'Anything using this key stops working straight away.', confirmLabel: 'Revoke', danger: true }))) return;
+              try { await del(`/api/keys/${k.id}`); loadKeys(); } catch (e) { toastError(e); }
+            } }, 'Revoke')))))) : h('p.muted', { style: { marginTop: 0 } }, 'No API keys.'),
+        h('div', { style: { marginTop: '12px' } }, h('button.btn', { onClick: newKey }, icon('plus'), 'New API key')));
+    } catch (e) { toastError(e); }
+  }
+  function newKey() {
+    const name = h('input.input', { placeholder: 'e.g. Home Assistant, backup script' });
+    let scope = 'read';
+    const seg = h('div.seg', [['read', 'Read only'], ['full', 'Read & write']].map(([k, l]) =>
+      h('button', { class: k === scope ? 'on' : '', onClick: (e) => { scope = k; for (const b of seg.children) b.classList.toggle('on', b === e.currentTarget); } }, l)));
+    const exp = h('select.input', [['', 'Never expires'], ['30', '30 days'], ['90', '90 days'], ['365', '1 year']].map(([v, l]) => h('option', { value: v }, l)));
+    openModal({
+      title: 'New API key',
+      body: h('div.stack',
+        h('div.field', h('label', 'Name'), name),
+        h('div.field', h('label', 'Access'), seg),
+        h('div.field', h('label', 'Expiry'), exp),
+        h('p.muted.small', { style: { margin: 0 } }, 'Keys act as you, but can’t reach the locked folder, administration or account settings. Read-only keys can browse and download, not change anything.')),
+      actions: [{ label: 'Cancel' }, { label: 'Create key', primary: true, onClick: async () => {
+        const r = await post('/api/keys', { name: name.value, scope, expiresDays: exp.value || undefined });
+        loadKeys();
+        showKey(r.key);
+      } }],
+    });
+  }
+  function showKey(key) {
+    openModal({
+      title: 'Copy your API key',
+      body: h('div.stack',
+        h('p.muted', { style: { margin: 0 } }, 'This is the only time the key is shown. Send it in an Authorization header:'),
+        h('div.mono', { style: { wordBreak: 'break-all', padding: '10px', background: 'var(--surface-2)', borderRadius: '10px' } }, key),
+        h('div.mono.small.muted', { style: { wordBreak: 'break-all' } }, `curl -H "Authorization: Bearer ${key.slice(0, 10)}…" ${location.origin}/api/photos?limit=10`)),
+      actions: [{ label: 'Copy key', primary: true, onClick: async () => { await copyText(key); toast('Copied'); } }, { label: 'Done' }],
+    });
+  }
+  wrap.append(card('key', 'API keys', 'Let scripts and other apps use your library through the API.', keyBody));
+  loadKeys();
 }
 
 function describeUA(ua = '') {
