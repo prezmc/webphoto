@@ -14,6 +14,7 @@
 		"photos": { "type": "array", "items": { "type": "string" }, "default": [] },
 		"order": { "type": "string", "enum": [ "newest", "oldest" ], "default": "newest" },
 		"columns": { "type": "number", "default": 4 },
+		"size": { "type": "string", "enum": [ "small", "medium", "large", "full" ], "default": "full" },
 		"layout": { "type": "string", "enum": [ "grid", "masonry" ], "default": "grid" },
 		"limit": { "type": "number", "default": 0 },
 		"showTitle": { "type": "boolean", "default": true },

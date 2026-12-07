@@ -21,6 +21,9 @@
 .webphoto-gallery__link:hover img, .webphoto-gallery__link:focus-visible img { transform: scale(1.03); }
 .webphoto-gallery__link:focus-visible { outline: 3px solid currentColor; outline-offset: -3px; }
 
+/* Photo size: the grid never grows past columns x the chosen photo width. */
+.webphoto-gallery--sized .webphoto-gallery__grid { max-width: calc(var(--webphoto-columns, 4) * var(--webphoto-tile) + (var(--webphoto-columns, 4) - 1) * var(--webphoto-gap)); }
+
 .webphoto-gallery--masonry .webphoto-gallery__grid { display: block; columns: var(--webphoto-columns, 4); column-gap: var(--webphoto-gap); }
 .webphoto-gallery--masonry .webphoto-gallery__item { break-inside: avoid; margin-bottom: var(--webphoto-gap); }
 

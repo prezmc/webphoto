@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       WebPhoto Gallery
  * Description:       Show public and link-shared WebPhoto albums on your site as a photo grid with a lightbox. Shortcodes [webphoto] and [webphoto_galleries], and a block.
- * Version:           1.2.2
+ * Version:           1.3.0
  * Requires at least: 6.1
  * Requires PHP:      7.4
  * Author:            WebPhoto
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WEBPHOTO_GALLERY_VERSION', '1.2.2' );
+define( 'WEBPHOTO_GALLERY_VERSION', '1.3.0' );
 define( 'WEBPHOTO_GALLERY_FILE', __FILE__ );
 define( 'WEBPHOTO_GALLERY_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WEBPHOTO_GALLERY_URL', plugin_dir_url( __FILE__ ) );
@@ -114,6 +114,11 @@ function webphoto_gallery_picker_strings() {
 		'sortTitle'        => __( 'Title A–Z', 'webphoto-gallery' ),
 		'sortCount'        => __( 'Most photos', 'webphoto-gallery' ),
 		'sortNewest'       => __( 'Newest first', 'webphoto-gallery' ),
+		'photoSize'        => __( 'Photo size', 'webphoto-gallery' ),
+		'sizeSmall'        => __( 'Small photos', 'webphoto-gallery' ),
+		'sizeMedium'       => __( 'Medium photos', 'webphoto-gallery' ),
+		'sizeLarge'        => __( 'Large photos', 'webphoto-gallery' ),
+		'sizeFull'         => __( 'Fill the width', 'webphoto-gallery' ),
 		'sortOldest'       => __( 'Oldest first', 'webphoto-gallery' ),
 		/* translators: %1$s: number of photos */
 		'addOne'           => __( 'Add %1$s photo', 'webphoto-gallery' ),

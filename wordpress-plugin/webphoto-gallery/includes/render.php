@@ -40,6 +40,7 @@ function webphoto_gallery_shortcode( $atts ) {
 			'photos'      => '',
 			'order'       => 'newest',
 			'columns'     => 4,
+			'size'        => 'full',
 			'layout'      => 'grid',
 			'limit'       => 0,
 			'title'       => 'yes',
@@ -60,6 +61,7 @@ function webphoto_gallery_block_render( $attributes ) {
 		'photos'      => isset( $a['photos'] ) && is_array( $a['photos'] ) ? implode( ',', $a['photos'] ) : '',
 		'order'       => isset( $a['order'] ) ? $a['order'] : 'newest',
 		'columns'     => isset( $a['columns'] ) ? $a['columns'] : 4,
+		'size'        => isset( $a['size'] ) ? $a['size'] : 'full',
 		'layout'      => isset( $a['layout'] ) ? $a['layout'] : 'grid',
 		'limit'       => isset( $a['limit'] ) ? $a['limit'] : 0,
 		'title'       => isset( $a['showTitle'] ) ? $a['showTitle'] : true,
@@ -84,6 +86,7 @@ function webphoto_gallery_render_album( $atts ) {
 
 	$columns = max( 1, min( 8, (int) $atts['columns'] ) );
 	$layout  = in_array( $atts['layout'], array( 'grid', 'masonry' ), true ) ? $atts['layout'] : 'grid';
+	$tile    = webphoto_gallery_tile_width( isset( $atts['size'] ) ? $atts['size'] : 'full' );
 	$limit   = max( 0, (int) $atts['limit'] );
 	$link    = in_array( $atts['link'], array( 'lightbox', 'webphoto', 'none' ), true ) ? $atts['link'] : 'lightbox';
 
@@ -143,7 +146,8 @@ function webphoto_gallery_render_album( $atts ) {
 		wp_enqueue_script( 'webphoto-gallery' );
 	}
 
-	$html = '<div class="webphoto-gallery webphoto-gallery--' . esc_attr( $layout ) . '" style="--webphoto-columns:' . (int) $columns . '" data-webphoto-lightbox="' . ( 'lightbox' === $link ? '1' : '0' ) . '">';
+	$style = '--webphoto-columns:' . (int) $columns . ( $tile ? ';--webphoto-tile:' . (int) $tile . 'px' : '' );
+	$html  = '<div class="webphoto-gallery webphoto-gallery--' . esc_attr( $layout ) . ( $tile ? ' webphoto-gallery--sized' : '' ) . '" style="' . esc_attr( $style ) . '" data-webphoto-lightbox="' . ( 'lightbox' === $link ? '1' : '0' ) . '">';
 
 	$head = '';
 	if ( webphoto_gallery_bool( $atts['title'] ) && ! empty( $album['title'] ) ) {
@@ -185,7 +189,7 @@ function webphoto_gallery_render_album( $atts ) {
 
 		$img = '<img src="' . esc_url( webphoto_gallery_photo_url( $token, $p, 'thumb' ) ) . '" alt="' . esc_attr( $alt ) . '" loading="lazy" decoding="async"';
 		if ( $w > 0 && $h > 0 ) {
-			$img .= ' width="' . $w . '" height="' . $h . '"';
+			$img .= ' width="' . $w . '" height="' . $h . '"' . webphoto_gallery_srcset( $token, $p, $w, $h, $columns, $tile, 'grid' === $layout );
 		}
 		$img .= '>';
 		if ( $is_video ) {
@@ -286,4 +290,39 @@ function webphoto_gallery_list_shortcode( $atts ) {
 	}
 	$html .= '</ul>';
 	return $html;
+}
+
+/** Photo size choices: the widest a photo appears, in CSS pixels (0 = fill the width). */
+function webphoto_gallery_tile_width( $size ) {
+	$sizes = array(
+		'small'  => 150,
+		'medium' => 300,
+		'large'  => 600,
+	);
+	return isset( $sizes[ $size ] ) ? $sizes[ $size ] : 0;
+}
+
+/**
+ * srcset/sizes so the browser picks WebPhoto's small image for small tiles and the sharper,
+ * bigger one only when a photo is shown large. Sizes follow WebPhoto's own images
+ * (thumb fits 720x480, preview fits 2048x2048, never enlarged).
+ */
+function webphoto_gallery_srcset( $token, $photo, $w, $h, $columns, $tile, $square ) {
+	$thumb_w   = (int) round( $w * min( 1, 720 / $w, 480 / $h ) );
+	$preview_w = (int) round( $w * min( 1, 2048 / max( $w, $h ) ) );
+	if ( $preview_w <= $thumb_w * 1.2 ) {
+		return '';
+	}
+	// A square tile crops a wide photo from its middle, so the image is drawn wider than the tile.
+	$stretch = $square ? max( 1, $w / $h ) : 1;
+	$cols    = max( 1, (int) $columns );
+	if ( $tile ) {
+		$wide  = $cols * $tile;
+		$sizes = '(max-width: ' . $wide . 'px) ' . round( 100 * $stretch / $cols ) . 'vw, ' . round( $tile * $stretch ) . 'px';
+	} else {
+		// Fill the width: the content column is rarely wider than about 1000px.
+		$sizes = '(max-width: 480px) ' . round( 100 * $stretch / min( $cols, 2 ) ) . 'vw, (max-width: 782px) ' . round( 100 * $stretch / min( $cols, 3 ) ) . 'vw, ' . round( 1000 * $stretch / $cols ) . 'px';
+	}
+	return ' srcset="' . esc_attr( webphoto_gallery_photo_url( $token, $photo, 'thumb' ) . ' ' . $thumb_w . 'w, ' . webphoto_gallery_photo_url( $token, $photo, 'preview' ) . ' ' . $preview_w . 'w' ) . '"'
+		. ' sizes="' . esc_attr( $sizes ) . '"';
 }

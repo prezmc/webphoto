@@ -33,6 +33,7 @@
 	};
 	// Same choices and labels as WebPhoto's own sort menus.
 	var ALBUM_SORTS = [ [ 'newest', 'sortNewestPhotos', 'Newest photos' ], [ 'oldest', 'sortOldestPhotos', 'Oldest photos' ], [ 'recent', 'sortRecent', 'Recently updated' ], [ 'title', 'sortTitle', 'Title A–Z' ], [ 'count', 'sortCount', 'Most photos' ] ];
+	var PHOTO_SIZES = [ [ 'small', 'sizeSmall', 'Small photos' ], [ 'medium', 'sizeMedium', 'Medium photos' ], [ 'large', 'sizeLarge', 'Large photos' ], [ 'full', 'sizeFull', 'Fill the width' ] ];
 	var PHOTO_SORTS = [ [ 'newest', 'sortNewest', 'Newest first' ], [ 'oldest', 'sortOldest', 'Oldest first' ] ];
 	var num = function ( v, d ) { return typeof v === 'number' ? v : d; };
 	var ALBUM_CMP = {
@@ -63,6 +64,7 @@
 			albumSort: store.get( 'albumSort', 'newest' ),
 			photoSort: opts.order === 'oldest' ? 'oldest' : 'newest',
 			picked: ( opts.photos || [] ).slice(),
+			size: opts.size || 'full',
 		};
 		var lastFocus = document.activeElement;
 
@@ -103,7 +105,7 @@
 			var photos = state.mode === 'pick' ? state.picked.slice() : [];
 			if ( state.mode === 'pick' && ! photos.length ) return;
 			close();
-			if ( opts.onSelect ) opts.onSelect( { gallery: state.album.ref, photos: photos, title: state.album.title, order: state.photoSort } );
+			if ( opts.onSelect ) opts.onSelect( { gallery: state.album.ref, photos: photos, title: state.album.title, order: state.photoSort, size: state.size } );
 		}
 		function loading( msg ) {
 			body.textContent = '';
@@ -244,6 +246,12 @@
 				renderAlbum();
 				body.scrollTop = scroll;
 			} ) );
+			// Only where there's no settings sidebar (the classic editor); blocks set this in the sidebar.
+			if ( opts.size !== undefined ) {
+				var sizeSel = sortSelect( PHOTO_SIZES, state.size, function ( v ) { state.size = v; } );
+				sizeSel.setAttribute( 'aria-label', t( 'photoSize', 'Photo size' ) );
+				tools.appendChild( sizeSel );
+			}
 			if ( state.mode === 'pick' ) {
 				tools.appendChild( el( 'button', { type: 'button', class: 'button-link', onclick: function () { state.picked = ordered.map( function ( p ) { return p.id; } ); renderAlbum(); } }, [ t( 'selectAll', 'Select all' ) ] ) );
 				tools.appendChild( el( 'button', { type: 'button', class: 'button-link', onclick: function () { state.picked = []; renderAlbum(); } }, [ t( 'clear', 'Clear' ) ] ) );

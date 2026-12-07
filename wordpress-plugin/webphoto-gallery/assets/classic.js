@@ -25,6 +25,8 @@
 		delete a.order;
 		if ( r.photos.length ) a.photos = r.photos.join( ',' );
 		else if ( r.order === 'oldest' ) a.order = 'oldest';
+		delete a.size;
+		if ( r.size && r.size !== 'full' ) a.size = r.size;
 		return a;
 	}
 
@@ -34,6 +36,7 @@
 		e.preventDefault();
 		var editorId = btn.getAttribute( 'data-editor' ) || 'content';
 		window.WebPhotoPicker.open( {
+			size: 'full',
 			onSelect: function ( r ) {
 				var code = shortcode( applyPick( {}, r ) );
 				if ( window.wpActiveEditor !== editorId ) window.wpActiveEditor = editorId;
@@ -72,6 +75,7 @@
 				gallery: attrs.gallery || '',
 				photos: attrs.photos ? String( attrs.photos ).split( ',' ).map( function ( s ) { return s.trim(); } ).filter( Boolean ) : [],
 				order: attrs.order,
+				size: attrs.size || 'full',
 				onSelect: function ( r ) { update( shortcode( applyPick( attrs, r ) ) ); },
 			} );
 		},

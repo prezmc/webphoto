@@ -11,6 +11,15 @@
 	var c = wp.components;
 	var ServerSideRender = wp.serverSideRender;
 
+	function sizeOptions() {
+		return [
+			{ label: __( 'Small', 'webphoto-gallery' ), value: 'small' },
+			{ label: __( 'Medium', 'webphoto-gallery' ), value: 'medium' },
+			{ label: __( 'Large', 'webphoto-gallery' ), value: 'large' },
+			{ label: __( 'Fill the width', 'webphoto-gallery' ), value: 'full' },
+		];
+	}
+
 	function pick( props, opts ) {
 		var a = props.attributes;
 		window.WebPhotoPicker.open( {
@@ -114,6 +123,14 @@
 					c.PanelBody,
 					{ title: __( 'Layout', 'webphoto-gallery' ) },
 					el( c.RangeControl, { label: __( 'Columns', 'webphoto-gallery' ), min: 1, max: 8, value: a.columns, onChange: set( 'columns' ), __nextHasNoMarginBottom: true } ),
+					el( c.SelectControl, {
+						label: __( 'Photo size', 'webphoto-gallery' ),
+						value: a.size || 'full',
+						options: sizeOptions(),
+						onChange: set( 'size' ),
+						help: __( 'How big each photo appears. Bigger sizes load sharper images.', 'webphoto-gallery' ),
+						__nextHasNoMarginBottom: true,
+					} ),
 					el( c.SelectControl, {
 						label: __( 'Style', 'webphoto-gallery' ),
 						value: a.layout,

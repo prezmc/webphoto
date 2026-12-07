@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.2
+Stable tag: 1.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -42,6 +42,7 @@ You don't need to type these: the picker inserts them. For reference:
 * `photos` — photo IDs to show, in order (set by the picker). Leave out to show the whole album.
 * `order` — for a whole album: `newest` first (default) or `oldest` first.
 * `columns` — 1 to 8 (default 4).
+* `size` — how big each photo appears: `small`, `medium`, `large`, or `full` to fill the width (default). Bigger sizes load sharper images.
 * `layout` — `grid` (square crops, default) or `masonry` (whole photos).
 * `limit` — show at most this many photos, with a "See all" link (default 0 = all).
 * `link` — `lightbox` (default), `webphoto` (opens the album on WebPhoto) or `none`.
@@ -88,6 +89,10 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.3.0 =
+* Photo size option (Small, Medium, Large, Fill the width) in the block's Layout settings, the classic editor's picker and the `size` shortcode option.
+* Sharper photos when they're shown big: the browser now picks WebPhoto's larger image only when a photo needs it, and the small one otherwise.
 
 = 1.2.2 =
 * New "Check for updates" link on the Plugins page: checks for a new version right away instead of waiting for WordPress's twice-a-day check.
