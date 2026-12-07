@@ -7,6 +7,7 @@ import { beginAttempt, ipLimiter } from '../throttle.js';
 import { photoSummary, photoDetails, sendDerivative, sendOriginal, sendCleanOriginal, sendZip, sendVideo } from '../library.js';
 import { albumJson, shareMeta } from './albums.js';
 import path from 'node:path';
+import { secureFor } from '../proxy.js';
 
 const r = Router();
 const unlockLimiter = ipLimiter({ limit: 30, skipSuccessfulRequests: true, message: { error: 'Too many attempts. Try again later.' } });
@@ -107,7 +108,7 @@ r.post('/albums/:token/unlock', unlockLimiter, async (req, res) => {
   }
   attempt.ok();
   res.cookie(cookieName(a), unlockValue(a, now() + UNLOCK_MS), {
-    httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, maxAge: UNLOCK_MS, path: '/api/public/',
+    httpOnly: true, sameSite: 'lax', secure: secureFor(req), maxAge: UNLOCK_MS, path: '/api/public/',
   });
   res.json({ ok: true });
 });

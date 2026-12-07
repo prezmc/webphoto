@@ -4,6 +4,7 @@ import { config } from './config.js';
 import { db, now, getSetting, audit } from './db.js';
 import { rememberDevice, throttleOrThrow, failAndThrow, recordSuccess, checkThrottle, recordFailure, beginAttempt } from './throttle.js';
 import { useRecoveryCode } from './mfa.js';
+import { secureFor } from './proxy.js';
 
 export const SESSION_COOKIE = 'wp_session';
 const DAY = 86400000;
@@ -59,7 +60,7 @@ export function createSession(req, res, userId, method = 'password') {
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: config.cookieSecure,
+    secure: secureFor(req),
     maxAge: config.sessionDays * DAY,
     path: '/',
   });

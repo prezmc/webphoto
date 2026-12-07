@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import { config } from './config.js';
 import rateLimit, { MemoryStore } from 'express-rate-limit';
 import { db, now, audit } from './db.js';
+import { secureFor } from './proxy.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS auth_throttle (
   scope TEXT NOT NULL,
@@ -69,7 +70,7 @@ export function rememberDevice(req, res, account) {
   const id = crypto.randomBytes(12).toString('base64url');
   const others = String(req.cookies?.[DEVICE_COOKIE] || '').split('~').filter((e) => e && !e.startsWith(`${acct}.`)).slice(-9);
   res.cookie(DEVICE_COOKIE, [...others, `${acct}.${id}.${sign(`${acct}.${id}`, account)}`].join('~'), {
-    httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, maxAge: 400 * 86400000, path: '/api',
+    httpOnly: true, sameSite: 'lax', secure: secureFor(req), maxAge: 400 * 86400000, path: '/api',
   });
 }
 const hashAccount = (a) => crypto.createHmac('sha256', config.secret).update(`acct:${String(a).toLowerCase()}`).digest('base64url').slice(0, 16);

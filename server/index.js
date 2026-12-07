@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import { config } from './config.js';
+import { initProxy, hsts, watchProxy } from './proxy.js';
 import { db, now, HttpError } from './db.js';
 import { loadUser, csrfGuard, mfaPolicyGuard } from './auth.js';
 import { pruneThrottle } from './throttle.js';
@@ -46,7 +47,7 @@ const nodeModules = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const app = express();
-app.set('trust proxy', config.trustProxy);
+initProxy(app);
 app.disable('x-powered-by');
 
 app.use(helmet({
@@ -69,26 +70,16 @@ app.use(helmet({
     },
   },
   crossOriginEmbedderPolicy: false,
-  strictTransportSecurity: config.cookieSecure ? { maxAge: 15552000 } : false,
+  strictTransportSecurity: false, // set per request by hsts(): only over HTTPS
   referrerPolicy: { policy: 'same-origin' },
 }));
+app.use(hsts, watchProxy);
 // WebDAV for phone backup apps (HTTP Basic auth with app passwords; no cookies).
 app.use('/dav', davRouter);
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: false, limit: '5mb' }));
 app.use(cookieParser());
 app.use(loadUser);
-
-// Behind a reverse proxy without TRUST_PROXY every visitor looks like the proxy, so rate limits
-// and sign-in throttling would lump everyone together. Say so once.
-let proxyWarned = false;
-app.use((req, _res, next) => {
-  if (!proxyWarned && !config.trustProxy && req.get('x-forwarded-for')) {
-    proxyWarned = true;
-    console.warn(`[security] Requests arrive through a proxy (X-Forwarded-For) but TRUST_PROXY is off, so every client appears as ${req.ip}. Set TRUST_PROXY (e.g. 1 for a single proxy hop) so rate limits see real client IPs.`);
-  }
-  next();
-});
 
 app.get('/healthz', (_req, res) => res.json({ ok: true, storage: storageHealth() }));
 app.use('/api', csrfGuard, mfaPolicyGuard);

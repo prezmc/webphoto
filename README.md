@@ -128,14 +128,20 @@ the share's files to that user.
 
 ### HTTPS / reverse proxy
 
-Put WebPhoto behind Caddy, Traefik, nginx or Nginx Proxy Manager with TLS, then set
-`COOKIE_SECURE=true` (Secure cookies and HSTS) and `TRUST_PROXY=1`, so that
-rate limits and the audit log see real client IPs. `TRUST_PROXY=1` trusts exactly
-one proxy hop; you can give the proxy's IP or subnet instead (for example
-`TRUST_PROXY=172.18.0.0/16`). Don't use `TRUST_PROXY=true` if the app's port is also
-reachable directly: clients could then fake their IP with `X-Forwarded-For`.
-**Admin → Security** shows the IP the server sees for you, and the server logs a
-warning if requests arrive through a proxy while `TRUST_PROXY` is off. HTTPS is
+Put WebPhoto behind Caddy, Traefik, nginx or Nginx Proxy Manager with TLS, open it
+once through the proxy, then go to **Admin → Security → Reverse proxy and HTTPS**. It
+shows the proxy the requests come through; click **Trust** (no restart needed). The
+server then sees each visitor's real IP, so rate limits, sign-in blocks and the audit
+log work per visitor, and it knows which visits used HTTPS. If the proxy's address can
+change (a Docker container), enter its network instead, e.g. `172.18.0.0/16`. Don't
+trust a proxy if the app's port is also reachable directly from outside: anyone could
+then fake their IP with `X-Forwarded-For`. The server logs a warning while requests
+arrive through a proxy it doesn't trust.
+
+Secure cookies and HSTS switch on by themselves for HTTPS visits, so the same app keeps
+working over plain HTTP on your LAN. `COOKIE_SECURE=true` forces them on for every
+visit (plain-HTTP sign-in then stops working). `TRUST_PROXY` (a hop count, `true`, or
+IPs/subnets) overrides the admin setting when set. HTTPS is
 also what makes passkeys work (see [Security](#security)). For large uploads, raise the
 proxy body size limit to match `MAX_UPLOAD_MB`, for example
 `client_max_body_size 2g`, and turn off request buffering for `/dav` and
@@ -171,7 +177,8 @@ All settings are environment variables; see `.env.example`.
 | `MAP_TILE_URL` / `MAP_ATTRIBUTION` | OpenStreetMap | Tile server for the Places map |
 | `TRASH_DAYS` | `30` | Auto-purge of trashed photos |
 | `SESSION_DAYS` | `30` | Sliding session lifetime |
-| `COOKIE_SECURE`, `TRUST_PROXY` | `false` | Set when served over HTTPS behind a proxy (`TRUST_PROXY=1` for one proxy hop) |
+| `TRUST_PROXY` | `false` | Trusted reverse proxies (hop count, `true`, or IPs/subnets). Overrides **Admin → Security**, where you can set it without a restart |
+| `COOKIE_SECURE` | `false` | Force Secure cookies and HSTS on every visit. Otherwise they're on for HTTPS visits only |
 | `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGINS` | empty (from the request) | Passkey site name and allowed origins, for apps reached under several names |
 | `APP_SECRET` | generated | Signs share-unlock cookies (stored in `/data/secret.key` otherwise) |
 | `ML_URL` | empty (off); compose sets `http://webphoto-ml:3003` | Smart-search ML service |
@@ -233,8 +240,8 @@ A passkey is tied to the host name it was created on (the "RP ID"). One created 
 `http://localhost` won't work at `https://photos.example.com`, so add passkeys once
 HTTPS is set up. If you reach the app under several names on one domain, set
 `WEBAUTHN_RP_ID` (e.g. `photos.example.com`) and list every origin in
-`WEBAUTHN_ORIGINS`. Behind a proxy, set `TRUST_PROXY` so the server sees
-`https://`. WebPhoto uses [SimpleWebAuthn](https://simplewebauthn.dev) and doesn't
+`WEBAUTHN_ORIGINS`. Behind a proxy, trust it in **Admin → Security** so the
+server sees `https://`. WebPhoto uses [SimpleWebAuthn](https://simplewebauthn.dev) and doesn't
 contact any outside service.
 
 ### Brute-force protection

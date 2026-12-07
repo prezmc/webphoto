@@ -71,7 +71,7 @@ export async function adminView(ctx) {
       h('section.card',
         h('div.row', icon('shield'), h('h3.grow', 'Security')),
         h('div.kv',
-          h('span.k', 'Secure cookies'), h('span', s.settings.cookieSecure ? 'On (HTTPS)' : 'Off — set COOKIE_SECURE=true behind HTTPS'),
+          h('span.k', 'Secure cookies'), h('span', s.settings.cookieSecureForced ? 'Always (COOKIE_SECURE)' : 'Automatic: on for HTTPS visits'),
           h('span.k', 'Session length'), h('span', `${s.settings.sessionDays} days (sliding)`),
           h('span.k', 'Trash retention'), h('span', `${s.settings.trashDays} days`),
           h('span.k', 'Max upload'), h('span', `${s.settings.maxUploadMB} MB per file`))),
@@ -274,7 +274,8 @@ export async function adminView(ctx) {
   async function securityTab() {
     const s = await get('/api/admin/security');
     const n = s.network;
-    const proxyWarn = !n.trustProxy && n.forwardedFor;
+    const p = n.proxy;
+    const proxyWarn = !!p.detected && p.source !== 'env' && !(p.trusted || []).length;
     const policy = h('section.card',
       h('div.head', h('div.ico', icon('shield')), h('div.grow', h('h3', 'Require two-step verification'),
         h('p', 'Everyone must use an authenticator app or a passkey. People without one are asked to set it up when they next sign in, and can do nothing else until they have.'))),
@@ -302,17 +303,41 @@ export async function adminView(ctx) {
           h('td', { style: { textAlign: 'right' } }, h('button.btn.sm', { onClick: async () => { try { await del(`/api/admin/security/throttle/${t.key}`); draw(); } catch (e) { toastError(e); } } }, 'Unblock')))))) : h('p.muted', { style: { padding: '0 12px' } }, 'No failed attempts in the last 24 hours.'));
 
     const kv = (k, v, warn) => h('tr', h('td.muted', k), h('td.mono', { style: warn ? { color: 'var(--danger)' } : null }, v));
+    const saveProxy = async (trusted) => {
+      try {
+        await put('/api/admin/security/proxy', { trusted });
+        toast(trusted ? 'Proxy trusted. Reload to see your real IP.' : 'No proxy is trusted now');
+        draw();
+      } catch (e) { toastError(e); }
+    };
+    const trustedText = p.source === 'env' ? `${JSON.stringify(p.trusted)} (TRUST_PROXY)` : (p.trusted.length ? p.trusted.join(', ') : 'none');
+    let proxyControls = null;
+    if (p.source === 'env') {
+      proxyControls = h('p.muted.small', { style: { marginBottom: 0 } }, 'Set by TRUST_PROXY in the environment. Remove it there to manage this here.');
+    } else {
+      const field = h('input.input', { value: p.trusted.join(', ') || p.detected?.ip || '', placeholder: 'e.g. 172.18.0.5 or 172.18.0.0/16' });
+      proxyControls = h('div', { style: { marginTop: '10px' } },
+        proxyWarn ? h('div.banner', { style: { margin: '0 0 10px' } }, icon('shield'),
+          h('span', `Requests come through a proxy at ${p.detected.ip}${p.detected.proto ? ` (${p.detected.proto})` : ''} that isn’t trusted, so every visitor looks like the proxy and shares one rate limit, and HTTPS visits aren’t recognised. If that’s your reverse proxy (e.g. Nginx Proxy Manager), trust it.`)) : null,
+        h('div.field', h('label', 'Trusted proxies'), field),
+        h('p.muted.small', 'Only the proxy’s own address. If its address can change (a Docker container), enter its network, e.g. 172.18.0.0/16. Don’t trust a proxy if the app’s port is also reachable directly from outside: anyone could then fake their IP.'),
+        h('div.row', { style: { gap: '8px' } },
+          proxyWarn ? h('button.btn.primary.sm', { onClick: () => saveProxy(p.detected.ip) }, icon('check'), `Trust ${p.detected.ip}`) : null,
+          h('button.btn.sm', { onClick: () => saveProxy(field.value) }, 'Save'),
+          p.trusted.length ? h('button.btn.sm', { onClick: () => saveProxy('') }, 'Stop trusting') : null));
+    }
     const network = h('section.card',
-      h('div.head', h('div.ico', icon('server')), h('div.grow', h('h3', 'How this server sees you'),
-        h('p', 'Rate limits and blocks are per client IP, so behind a reverse proxy (e.g. Nginx Proxy Manager) set TRUST_PROXY so the server sees real IPs.'))),
+      h('div.head', h('div.ico', icon('server')), h('div.grow', h('h3', 'Reverse proxy and HTTPS'),
+        h('p', 'Behind a reverse proxy, trust it here so the server sees each visitor’s real IP (for rate limits and sign-in blocks) and knows when a visit used HTTPS. Secure cookies and HSTS then switch on by themselves for HTTPS visits.'))),
       h('table.tbl', h('tbody',
         kv('Your IP', n.yourIp || '—', proxyWarn),
+        n.peer && n.peer !== n.yourIp ? kv('Via proxy', n.peer) : null,
         kv('X-Forwarded-For', n.forwardedFor || '(none)'),
-        kv('TRUST_PROXY', JSON.stringify(n.trustProxy), proxyWarn),
+        kv('Trusted proxies', trustedText, proxyWarn),
         kv('Protocol / host', `${n.protocol}://${n.host}`),
-        kv('COOKIE_SECURE', String(n.cookieSecure), n.protocol === 'https' && !n.cookieSecure),
+        kv('Secure cookies', n.cookieSecureForced ? 'always (COOKIE_SECURE)' : (n.cookieSecure ? 'on (HTTPS visit)' : 'off (plain HTTP visit)')),
         kv('Passkey RP ID', n.webauthnRpId || `(from the request: ${n.host})`))),
-      proxyWarn ? h('p.small', { style: { color: 'var(--danger)', marginBottom: 0 } }, 'Requests come through a proxy but TRUST_PROXY is off, so every visitor looks like the proxy and shares one rate limit. Set TRUST_PROXY=1 (one proxy hop) or the proxy’s IP.') : null);
+      proxyControls);
 
     const recent = h('section.card', { style: { padding: '6px 8px' } },
       h('h3', { style: { padding: '8px 12px 0' } }, 'Recent sign-in events'),

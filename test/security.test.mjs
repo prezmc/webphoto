@@ -222,7 +222,7 @@ ok(r.status === 429 || r.status === 401, 'blocked even with a correct code');
 r = await admin('GET', '/api/admin/security');
 ok(r.status === 200 && r.data.throttle.some((t) => t.blockedUntil && t.account === 'bob-nobody'), `admin sees blocked entries (${r.data.throttle.length})`);
 ok(r.data.recent.some((e) => e.action === 'auth_blocked') && r.data.recent.some((e) => e.action === 'login_failed'), 'audit has login_failed + auth_blocked');
-ok(r.data.network.yourIp === '127.0.0.1' && r.data.network.trustProxy === false, 'network panel reports IP and TRUST_PROXY');
+ok(r.data.network.yourIp === '127.0.0.1' && r.data.network.proxy.source === 'off', 'network panel reports IP and proxy trust');
 const bobKey = r.data.throttle.find((t) => t.account === 'bob-nobody').key;
 ok((await admin('DELETE', `/api/admin/security/throttle/${bobKey}`)).data.cleared === 1, 'admin unblocks one entry');
 ok((await atk('POST', '/api/auth/login', { username: 'bob-nobody', password: 'x' })).status === 401, 'unblocked source can try again');
@@ -437,6 +437,41 @@ const aliceId = (await admin('GET', '/api/admin/users')).data.users.find((u) => 
 await admin('PATCH', `/api/admin/users/${aliceId}`, { password: rnd() });
 ok((await dav('alice', appPw)).status === 401, 'admin reset revoked the app password');
 ok((await fetch(`${BASE}/api/photos`, { headers: { Authorization: `Bearer ${key}` } })).status === 401, 'admin reset revoked the API key');
+
+// ---- Reverse proxy: trusted from Admin → Security, Secure cookies and HSTS follow HTTPS ----
+{
+  const PROXIED = { 'X-Forwarded-For': '203.0.113.9', 'X-Forwarded-Proto': 'https' };
+  await admin('POST', '/api/admin/users', { username: 'carol', password: USER_PW });
+  const login = (headers = {}) => fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: { 'X-WebPhoto': '1', 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ username: 'carol', password: USER_PW }) });
+  const sessionCookie = (res) => res.headers.getSetCookie().find((c) => c.startsWith('wp_session='));
+  let res = await login();
+  ok(res.status === 200 && !/;\s*secure/i.test(sessionCookie(res)), 'plain HTTP sign-in: session cookie not Secure');
+  ok(!(await fetch(`${BASE}/healthz`)).headers.get('strict-transport-security'), 'no HSTS over plain HTTP');
+  res = await login(PROXIED);
+  ok(!/;\s*secure/i.test(sessionCookie(res)), 'untrusted proxy can\'t claim HTTPS');
+  ok(!(await fetch(`${BASE}/healthz`, { headers: PROXIED })).headers.get('strict-transport-security'), 'untrusted proxy gets no HSTS');
+
+  r = await admin('GET', '/api/admin/security', undefined, { headers: PROXIED });
+  const peer = r.data.network.proxy.detected?.ip;
+  ok(peer && r.data.network.yourIp !== '203.0.113.9' && r.data.network.protocol === 'http' && r.data.network.proxy.source === 'off', 'untrusted proxy detected, its headers ignored');
+  for (const bad of ['1', 'true', '0.0.0.0/0', 'not-an-ip']) ok((await admin('PUT', '/api/admin/security/proxy', { trusted: bad })).status === 400, `refuses to trust "${bad}"`);
+  r = await admin('PUT', '/api/admin/security/proxy', { trusted: peer });
+  ok(r.status === 200 && r.data.proxy.source === 'admin' && r.data.proxy.trusted[0] === peer, 'proxy trusted from the admin screen');
+  r = await admin('GET', '/api/admin/security', undefined, { headers: PROXIED });
+  ok(r.data.network.yourIp === '203.0.113.9' && r.data.network.protocol === 'https' && r.data.network.cookieSecure === true, 'trusted proxy: real client IP and HTTPS, no restart');
+  res = await login(PROXIED);
+  ok(/;\s*secure/i.test(sessionCookie(res)), 'HTTPS via trusted proxy: session cookie Secure');
+  ok(/max-age=\d+/.test((await fetch(`${BASE}/healthz`, { headers: PROXIED })).headers.get('strict-transport-security') || ''), 'HTTPS via trusted proxy: HSTS sent');
+  res = await login();
+  ok(!/;\s*secure/i.test(sessionCookie(res)), 'plain HTTP still works alongside (cookie not Secure)');
+  ok(db.prepare("SELECT value FROM settings WHERE key = 'trust_proxy'").get()?.value === peer, 'setting stored (survives restarts)');
+  ok((await admin('GET', '/api/admin/audit')).data.entries.some((e) => e.action === 'trust_proxy'), 'trusting a proxy is audited');
+  r = await admin('PUT', '/api/admin/security/proxy', { trusted: '' });
+  ok(r.status === 200 && r.data.proxy.source === 'off', 'stop trusting');
+  r = await admin('GET', '/api/admin/security', undefined, { headers: PROXIED });
+  ok(r.data.network.yourIp !== '203.0.113.9' && r.data.network.protocol === 'http', 'headers ignored again after stop trusting');
+  ok((await bob('PUT', '/api/admin/security/proxy', { trusted: peer })).status === 403, 'non-admin can\'t change trusted proxies');
+}
 
 // ---- Misc hardening ----
 ok((await admin('GET', '/api/admin/audit?limit=-1')).data.entries.length <= 500, 'audit limit clamped');

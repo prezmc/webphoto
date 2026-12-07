@@ -19,13 +19,14 @@ import { tools } from '../media.js';
 import { resolveSafe } from '../storage.js';
 import fsp from 'node:fs/promises';
 import { smartStatus, rebuildIndex } from '../smart.js';
+import { proxyStatus, setTrustedProxies, secureFor } from '../proxy.js';
 
 const r = Router();
 r.use(noApiKeys, requireAdmin);
 
 const started = Date.now();
 
-r.get('/status', async (_req, res) => {
+r.get('/status', async (req, res) => {
   const lib = db.prepare(`SELECT COUNT(*) AS photos, COALESCE(SUM(size),0) AS bytes,
     SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS trashed FROM photos`).get();
   res.json({
@@ -40,7 +41,7 @@ r.get('/status', async (_req, res) => {
     media: { ...tools, videoCache: await videoCacheStats() },
     library: { ...lib, albums: db.prepare('SELECT COUNT(*) AS n FROM albums').get().n, users: db.prepare('SELECT COUNT(*) AS n FROM users').get().n },
     xmp: sidecarStats(),
-    settings: { maxUploadMB: config.maxUploadBytes / 1048576, trashDays: config.trashDays, sessionDays: config.sessionDays, cookieSecure: config.cookieSecure },
+    settings: { maxUploadMB: config.maxUploadBytes / 1048576, trashDays: config.trashDays, sessionDays: config.sessionDays, cookieSecure: secureFor(req), cookieSecureForced: config.cookieSecure },
   });
 });
 
@@ -259,7 +260,8 @@ r.get('/security', (req, res) => {
       WHERE l.action IN (${AUTH_ACTIONS.map(() => '?').join(',')}) ORDER BY l.id DESC LIMIT 200`).all(...AUTH_ACTIONS)
       .map((e) => ({ id: e.id, at: e.at, user: e.username, action: e.action, detail: e.detail, ip: e.ip })),
     network: {
-      trustProxy: config.trustProxy, cookieSecure: config.cookieSecure, yourIp: req.ip, protocol: req.protocol, host: req.hostname,
+      proxy: proxyStatus(), cookieSecure: secureFor(req), cookieSecureForced: config.cookieSecure,
+      yourIp: req.ip, peer: req.socket.remoteAddress?.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, '') || null, protocol: req.protocol, host: req.hostname,
       forwardedFor: req.get('x-forwarded-for') || null,
       webauthnRpId: config.webauthnRpId || null, webauthnOrigins: config.webauthnOrigins,
     },
@@ -273,6 +275,13 @@ r.put('/security', (req, res) => {
     audit(req, 'policy_require_2fa', req.body.require2fa ? 'on' : 'off');
   }
   res.json({ ok: true, require2fa: getSetting('require_2fa') === '1' });
+});
+// Which reverse proxies may report the client's IP and protocol (unless TRUST_PROXY is set).
+r.put('/security/proxy', (req, res) => {
+  let list;
+  try { list = setTrustedProxies(req.body?.trusted); } catch (e) { throw httpError(400, e.message); }
+  audit(req, 'trust_proxy', list.length ? list.join(', ') : 'off');
+  res.json({ ok: true, proxy: proxyStatus() });
 });
 r.delete('/security/throttle/:key', (req, res) => {
   const n = clearThrottle(req.params.key);
