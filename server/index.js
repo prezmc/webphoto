@@ -21,6 +21,8 @@ import adminRoutes from './routes/admin.js';
 import lockedRoutes from './routes/locked.js';
 import memoryRoutes from './routes/memories.js';
 import peopleRoutes from './routes/people.js';
+import duplicateRoutes from './routes/duplicates.js';
+import { startHasher } from './duplicates.js';
 import { davRouter } from './webdav.js';
 import { startFaceIndexer } from './faces.js';
 import { startWatchers } from './scanner.js';
@@ -85,6 +87,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/locked', lockedRoutes);
 app.use('/api/memories', memoryRoutes);
 app.use('/api/people', peopleRoutes);
+app.use('/api/duplicates', duplicateRoutes);
 app.get('/api/config', (req, res) => res.json({ mapTileUrl: config.mapTileUrl, mapAttribution: config.mapAttribution }));
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
@@ -147,6 +150,7 @@ startSmartIndexer();
 startFaceIndexer();
 startWatchers();
 startPrewarm();
+startHasher();
 setInterval(maintenance, 3600000).unref();
 setTimeout(maintenance, 15000).unref();
 

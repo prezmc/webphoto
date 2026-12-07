@@ -10,6 +10,7 @@ import { mapView } from './views/map.js';
 import { peopleView, personView } from './views/people.js';
 import { lockedView } from './views/locked.js';
 import { backupView } from './views/backup.js';
+import { duplicatesView } from './views/duplicates.js';
 import { pickFiles, installDropZone, onUploaded } from './components/upload.js';
 
 const root = document.getElementById('app');
@@ -116,6 +117,7 @@ async function route() {
     if (path === '/locked') return await lockedView(ctx);
     if (path === '/backup') return await backupView(ctx);
     if (path === '/trash') return libraryView(ctx, 'trash');
+    if (path === '/duplicates') return await duplicatesView(ctx);
     if (path === '/search') return libraryView(ctx, 'search', q.get('q') || '');
     if (path === '/albums') return await albumsView(ctx);
     if ((m = path.match(/^\/albums\/([\w-]+)$/))) return await albumView(ctx, m[1]);
@@ -145,6 +147,7 @@ function buildShell() {
     navItem('/locked', 'lock', 'Locked folder'),
     navItem('/archive', 'archive', 'Archive'),
     navItem('/trash', 'trash', 'Trash'),
+    navItem('/duplicates', 'copy', 'Duplicates'),
     h('div.nav-sep'),
     navItem('/backup', 'cloud', 'Backup'),
     navItem('/settings', 'sliders', 'Settings'),

@@ -117,6 +117,9 @@ export async function smartSearch(userId, query, { limit = 300, minScore = 0 } =
   return scored.filter((r) => r.score >= cutoff).slice(0, limit);
 }
 
+/** The stored image embedding for a photo, if indexed (used by the duplicate finder). */
+export const embeddingOf = (id) => index.get(id)?.vec || null;
+
 export function forgetPhotos(ids) { for (const id of ids) index.delete(id); }
 
 export async function smartStatus() {

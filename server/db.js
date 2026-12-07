@@ -193,6 +193,11 @@ addColumn('sessions', 'unlocked_until', 'INTEGER');
 addColumn('users', 'lock_pin_hash', 'TEXT');
 // Readable URL name for public galleries (/g/<slug>); NULL unless the album is public.
 addColumn('albums', 'slug', 'TEXT');
+// Perceptual fingerprint (64-bit dHash, hex) for the duplicate finder.
+addColumn('photos', 'dhash', 'TEXT');
+// Live Photos: the motion clip's row points at its still photo and is hidden from the timeline.
+addColumn('photos', 'live_photo_id', 'TEXT');
+db.exec('CREATE INDEX IF NOT EXISTS idx_photos_live ON photos(live_photo_id) WHERE live_photo_id IS NOT NULL');
 // Which photo details public/link viewers see (JSON; NULL = defaults).
 addColumn('albums', 'share_meta', 'TEXT');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_slug ON albums(slug) WHERE slug IS NOT NULL');
