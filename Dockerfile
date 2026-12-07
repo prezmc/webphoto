@@ -3,23 +3,28 @@ FROM node:22-bookworm-slim AS deps
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
+# x86-64: libvips from source for baseline CPUs (any x86-64, incl. VMs with a
+# generic CPU type); arm64: no-op. See docker/build-libvips.sh.
+COPY docker/build-libvips.sh docker/build-sharp.sh /usr/local/bin/
+RUN build-libvips.sh && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund \
-    # WebAssembly build of sharp: fallback for CPUs without x86-64-v2 (see docker/sharp-cpu-fallback.cjs)
-    && npm install --no-save --force --omit=dev --no-audit --no-fund \
-       "@img/sharp-wasm32@$(node -p "require('sharp/package.json').version")"
+RUN npm ci --omit=dev --no-audit --no-fund && build-sharp.sh
 
 # ---- runtime ----
 FROM node:22-bookworm-slim
 # cifs-utils: optional in-container SMB mount (see docker-compose.smb-direct.yml)
 # tini: proper signal handling / zombie reaping
 # ffmpeg: video posters, metadata and H.264 conversion; dcraw: full RAW decoding
+# plus, on x86-64, the runtime libraries of the libvips built above
+COPY --from=deps /opt/vips /opt/vips
 RUN apt-get update && apt-get install -y --no-install-recommends cifs-utils tini ffmpeg dcraw \
-    && rm -rf /var/lib/apt/lists/*
+       $(cat /opt/vips/runtime-packages) \
+    && rm -rf /var/lib/apt/lists/* \
+    && if [ -d /opt/vips/lib ]; then echo /opt/vips/lib > /etc/ld.so.conf.d/vips.conf && ldconfig; fi \
+    && rm -rf /opt/vips/include /opt/vips/lib/pkgconfig /opt/vips/lib/*.a
 
 WORKDIR /app
-ENV NODE_OPTIONS="--require /app/sharp-cpu-fallback.cjs" \
-    NODE_ENV=production \
+ENV NODE_ENV=production \
     PORT=8080 \
     STORAGE_ROOT=/photos \
     CACHE_DIR=/cache \
@@ -30,11 +35,11 @@ COPY package.json ./
 COPY server ./server
 COPY public ./public
 COPY docker/entrypoint.sh /entrypoint.sh
-COPY docker/sharp-cpu-fallback.cjs ./sharp-cpu-fallback.cjs
 
 RUN chmod +x /entrypoint.sh \
     && mkdir -p /photos /cache /data \
-    && chown -R node:node /photos /cache /data /app
+    && chown -R node:node /photos /cache /data /app \
+    && node -e "const s=require('sharp');console.log('sharp ready, libvips', s.versions.vips)"
 
 EXPOSE 8080
 VOLUME ["/cache", "/data"]

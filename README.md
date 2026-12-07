@@ -261,12 +261,12 @@ Notes:
   photos only.
 * RAW files without dcraw use the camera's embedded JPEG preview, which on some
   older cameras is smaller than full resolution.
-* **Older CPUs and VMs.** Image processing uses a fast native build that needs an
-  x86-64-v2 CPU (roughly anything since 2009). On older CPUs, and on VMs with a
-  generic CPU type, the containers switch to a slower WebAssembly build
-  automatically and log `CPU lacks x86-64-v2`. On Proxmox, set the VM's
-  **Processor → Type** to `host` (or `x86-64-v2-AES` or newer) and fully stop and
-  start the VM: this restores the fast path and gives the AI container AVX,
+* **Any x86-64 CPU.** On Intel/AMD the images compile libvips (sharp's image
+  library) for baseline x86-64 instead of using sharp's prebuilt binaries, which
+  need an x86-64-v2 CPU. So they also run on older CPUs and on VMs with a generic
+  CPU type, and libvips still uses SSE4/AVX2 where the CPU has them. On Proxmox,
+  setting the VM's **Processor → Type** to `host` (or `x86-64-v2-AES` or newer,
+  then a full stop and start) is still worthwhile: it gives the AI container AVX,
   which makes smart search and face grouping much faster.
 * Face grouping needs a moderately powerful CPU for large libraries; indexing
   runs in the background, one photo at a time.
