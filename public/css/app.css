@@ -368,10 +368,10 @@ textarea.input { height: auto; min-height: 84px; padding: 10px 14px; resize: ver
 .filter-bar select, .filter-bar input { width: auto; padding: 6px 10px; font-size: 13px; min-width: 0; max-width: 220px; }
 .filter-bar .chip.on { background: var(--accent); color: #fff; }
 .sortbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
-.sortbar .sb-field { position: relative; display: inline-flex; align-items: center; }
-.sortbar .sb-field > svg.icon { position: absolute; left: 9px; width: 14px; height: 14px; color: var(--muted); pointer-events: none; }
-.sortbar select, .sortbar input { width: auto; padding: 6px 10px 6px 30px; font-size: 13px; min-width: 0; }
-.sortbar > input { padding-left: 10px; }
+.sortbar .sb-field { display: inline-flex; align-items: center; gap: 6px; }
+.sortbar .sb-field > svg.icon { width: 16px; height: 16px; color: var(--muted); flex: none; }
+.sortbar select, .sortbar input { width: auto; height: 36px; padding: 0 10px; font-size: 13px; min-width: 0; }
+.sortbar .sb-field + .sb-field { margin-left: 8px; }
 .sortbar.dated input { border-color: var(--accent); }
 .album-hero + .sortbar, .person-hero + .sortbar { margin-top: 4px; }
 .folder-crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: var(--muted); font-size: 14px; margin-bottom: 14px; }
