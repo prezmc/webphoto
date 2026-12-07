@@ -61,12 +61,28 @@ export function openViewer(opts) {
   }
 
   /** The photo's caption, over the bottom of the photo (hidden while zoomed). */
+  // Caption overlay: the caption in a serif, with a quiet date · place line beneath.
+  const capDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  let captionFor = null;
   function updateCaption() {
     const p = cur();
     const text = (p?.description || '').trim();
-    caption.textContent = text;
+    const changed = captionFor !== p?.id;
+    captionFor = p?.id;
     caption.classList.toggle('hidden', !text || zoom.s > 1);
     caption.classList.toggle('over-video', !!p && isVideo(p));
+    if (!text) return;
+    const meta = h('div.vc-meta', p.takenAt ? h('span', capDate.format(new Date(p.takenAt))) : null);
+    caption.replaceChildren(h('div.vc-text', { class: text.length > 160 ? 'long' : '' }, text), meta);
+    caption.classList.toggle('only-text', !p.takenAt);
+    if (changed) { caption.classList.remove('enter'); void caption.offsetWidth; caption.classList.add('enter'); }
+    // The place name comes with the photo's details (only when the viewer may see it).
+    loadDetails(p).then((d) => {
+      if (cur() !== p || !d?.place || !meta.isConnected) return;
+      const parts = d.place.split(', ');
+      meta.append(h('span', parts.length > 2 ? `${parts[0]}, ${parts.at(-1)}` : d.place));
+      caption.classList.remove('only-text');
+    }).catch(() => {});
   }
 
   // ---- Live Photos: play the motion clip over the still, once on open and on request.
