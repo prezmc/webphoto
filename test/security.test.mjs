@@ -190,6 +190,33 @@ for (const [m, u, b] of [['POST', '/API/auth/me/app-passwords', { name: 'x' }], 
 ok((await kc('GET', '/api/auth/me', undefined, { noCookies: true })).status === 200, 'API key can read /api/auth/me');
 ok((await kc('GET', '/api/photos', undefined, { noCookies: true })).status === 200, 'API key can list photos');
 
+// ---- "Website plugin" keys: list shared albums only ----
+{
+  const mk = async (title, sharing) => {
+    const a = (await alice('POST', '/api/albums', { title })).data.album;
+    if (sharing) await alice('PUT', `/api/albums/${a.id}/sharing`, sharing);
+    return a.id;
+  };
+  const privId = await mk('Private stuff');
+  const linkId = await mk('Shared by link', { visibility: 'link', shareMeta: { date: false } });
+  const pubId = await mk('Public one', { visibility: 'public' });
+  r = await alice('POST', '/api/keys', { name: 'wp', scope: 'sites' });
+  ok(r.status === 201 && r.data.apiKey.scope === 'sites', 'create website-plugin key');
+  const sk = client({ Authorization: `Bearer ${r.data.key}` });
+  const me = await sk('GET', '/api/auth/me', undefined, { noCookies: true });
+  ok(me.status === 200 && me.data.apiKey?.scope === 'sites', 'website key: /api/auth/me reports its scope');
+  const list = await sk('GET', '/api/albums', undefined, { noCookies: true });
+  const ids = (list.data?.albums || []).map((a) => a.id);
+  ok(list.status === 200 && ids.includes(linkId) && ids.includes(pubId) && !ids.includes(privId), `website key lists only shared albums (${ids.length})`);
+  const la = (list.data?.albums || []).find((a) => a.id === linkId);
+  ok(la && la.shareToken && la.firstAt == null && la.memberCount === undefined && la.description === undefined, 'website key: only share-visible fields, hidden dates stay hidden');
+  for (const u of ['/api/photos', `/api/albums/${privId}`, `/api/albums/${linkId}`, `/api/albums/${linkId}/photos`, '/api/people', '/api/tags', '/API/ALBUMS/x', '/api//albums/x', '/api/photos/zip']) {
+    const x = await sk('GET', u, undefined, { noCookies: true });
+    ok(x.status === 403 || x.status === 404, `website key blocked from GET ${u} → ${x.status}`);
+  }
+  ok((await sk('POST', '/api/albums', { title: 'x' }, { noCookies: true })).status === 403, 'website key cannot create albums');
+}
+
 // ---- Throttling ----
 // Login: per source, from an untrusted IP (no device cookie)
 const atk = client();

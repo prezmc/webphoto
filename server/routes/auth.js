@@ -167,7 +167,7 @@ r.post('/logout', (req, res) => {
 });
 
 r.use(requireAuth);
-r.get('/me', (req, res) => res.json({ user: req.user }));
+r.get('/me', (req, res) => res.json({ user: req.user, ...(req.apiKey ? { apiKey: { scope: req.apiKey.scope } } : {}) }));
 // Everything below changes the account or its sign-in methods: browser sessions only.
 r.use(noApiKeys);
 

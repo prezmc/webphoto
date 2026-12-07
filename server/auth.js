@@ -79,6 +79,8 @@ export function destroySession(req, res) {
 export const API_KEY_PREFIX = 'wpk_';
 // (Express matches routes case-insensitively, so these must too; the routers also refuse keys themselves.)
 const API_KEY_BLOCKED = [/^\/api\/+admin\b/i, /^\/api\/+auth\/+(?!status\/?$|me\/?$)/i, /^\/api\/+locked\b/i, /^\/api\/+keys\b/i];
+// "Website plugin" keys may only list albums that are already shared by link or public (nothing else, no photos).
+const SITES_ALLOWED = /^\/api\/+(albums|auth\/+me)\/?$/i;
 const READ_POSTS = [/^\/api\/photos\/(zip|summaries|exists)$/i, /^\/api\/albums\/[^/]+\/zip$/i];
 function loadApiKey(req, res, next) {
   const auth = req.get('authorization') || '';
@@ -96,6 +98,9 @@ function loadApiKey(req, res, next) {
   if (!meetsMfaPolicy(row)) return res.status(403).json({ error: 'Your administrator requires two-step verification: sign in and set it up before using API keys', needMfaSetup: true });
   const path = req.originalUrl.split('?')[0];
   if (API_KEY_BLOCKED.some((re) => re.test(path))) return res.status(403).json({ error: 'API keys cannot use this endpoint' });
+  if (row.scope === 'sites' && !(['GET', 'HEAD'].includes(req.method) && SITES_ALLOWED.test(path))) {
+    return res.status(403).json({ error: 'This key can only list shared albums' });
+  }
   if (row.scope !== 'full' && !['GET', 'HEAD'].includes(req.method) && !READ_POSTS.some((re) => re.test(path))) {
     return res.status(403).json({ error: 'This API key is read-only' });
   }

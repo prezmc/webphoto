@@ -20,7 +20,8 @@ r.post('/', async (req, res) => {
   await requireRecentAuth(req, res);
   const name = String(req.body?.name || '').trim().slice(0, 60);
   if (!name) throw httpError(400, 'Give the key a name, e.g. the script or app that will use it');
-  const scope = req.body?.scope === 'full' ? 'full' : 'read';
+  // full: read & write · read: browse and download everything · sites: only list albums already shared (website plugins)
+  const scope = ['full', 'sites'].includes(req.body?.scope) ? req.body.scope : 'read';
   const days = +req.body?.expiresDays;
   const expires = Number.isFinite(days) && days > 0 ? now() + Math.min(days, 3650) * 86400000 : null;
   if (db.prepare('SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ?').get(req.user.id).n >= 50) throw httpError(400, 'Too many API keys — revoke some first');

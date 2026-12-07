@@ -43,6 +43,22 @@ function coverOf(a) {
   return c || null;
 }
 
+// A "Website plugin" key sees only albums its owner already shares (by link or publicly), and only what a
+// visitor of that share could see anyway: no private albums, no members, dates only if the share shows them.
+function sharedForSites(rows) {
+  const t = now();
+  return rows.filter((a) => a.my_role === 'owner' && a.share_token && ['link', 'public'].includes(a.visibility)
+    && !(a.share_expires_at && a.share_expires_at < t)).map((a) => {
+    const j = albumJson(a, 'owner');
+    const dates = !!j.shareMeta?.date;
+    return {
+      id: j.id, title: j.title, count: j.count, cover: j.hasPassword ? null : j.cover,
+      firstAt: dates ? j.firstAt : null, lastAt: dates ? j.lastAt : null, updatedAt: j.updatedAt,
+      visibility: j.visibility, slug: j.slug, shareToken: j.shareToken, hasPassword: j.hasPassword, expiresAt: j.expiresAt,
+    };
+  });
+}
+
 export function albumJson(a, role) {
   const cover = coverOf(a);
   const out = {
@@ -121,6 +137,7 @@ r.get('/', (req, res) => {
     LEFT JOIN album_members m ON m.album_id = a.id AND m.user_id = ?
     WHERE a.owner_id IN (?, ?) OR m.user_id IS NOT NULL
     ORDER BY a.updated_at DESC`).all(LIB, req.user.id, req.user.id, LIB, req.user.id);
+  if (req.apiKey?.scope === 'sites') return res.json({ albums: sharedForSites(rows) });
   res.json({ albums: rows.map((a) => albumJson(a, a.my_role)) });
 });
 
