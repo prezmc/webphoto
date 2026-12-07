@@ -5,6 +5,7 @@ import { requireAdmin, hashPassword, validatePassword, validateUsername, publicU
 import { storageHealth, checkStorage, diskUsage } from '../storage.js';
 import { cacheStats, clearCache } from '../cache.js';
 import { prewarmStats, restartPrewarm } from '../prewarm.js';
+import { startTakeout, takeoutStatus, cancelTakeout } from '../takeout.js';
 import { startScan, scanStatus, runWatchFolder } from '../scanner.js';
 import { facesStatus, rescanFaces, regroupFaces } from '../faces.js';
 import { videoCacheStats } from '../video.js';
@@ -152,6 +153,28 @@ r.post('/scan', (req, res) => {
     throw httpError(e.status || 400, e.message);
   }
 });
+
+// ---- Google Photos (Takeout) import ----
+r.get('/takeout', (_req, res) => res.json({ job: takeoutStatus() }));
+r.post('/takeout', (req, res) => {
+  const b = req.body || {};
+  const ownerId = +b.ownerId || req.user.id;
+  if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(ownerId)) throw httpError(400, 'Unknown owner');
+  if (!storageHealth().online) throw httpError(503, 'Storage is offline');
+  if (!storageHealth().writable) throw httpError(503, 'Storage is read-only; imported photos are copied onto the share');
+  try {
+    const job = startTakeout({
+      relPath: String(b.path || '').replace(/^\/+/, ''), ownerId,
+      includeEdited: !!b.includeEdited, includeLiveVideos: !!b.includeLiveVideos,
+      tzOffset: Number.isFinite(+b.tzOffset) ? +b.tzOffset : 0,
+    });
+    audit(req, 'takeout_started', job.path);
+    res.json({ job });
+  } catch (e) {
+    throw httpError(e.status || 400, e.message);
+  }
+});
+r.post('/takeout/cancel', (req, res) => { cancelTakeout(); audit(req, 'takeout_cancelled'); res.json({ ok: true }); });
 
 r.get('/audit', (req, res) => {
   const rows = db.prepare(`SELECT l.*, u.username FROM audit_log l LEFT JOIN users u ON u.id = l.user_id ORDER BY l.id DESC LIMIT ?`)

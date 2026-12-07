@@ -7,11 +7,12 @@ export async function adminView(ctx) {
   const seg = h('div.seg', [['overview', 'Overview'], ['users', 'Users'], ['library', 'Import'], ['audit', 'Audit log']].map(([k, l]) =>
     h('button', { class: tab === k ? 'on' : '', onClick: (e) => { tab = k; history.replaceState(null, '', `/admin?tab=${k}`); for (const b of seg.children) b.classList.toggle('on', b === e.currentTarget); draw(); } }, l)));
   ctx.content.append(h('div.page-head', h('div.grow', h('h1', 'Administration'), h('p', 'Storage, caching, users and security.')), seg), body);
-  let timer = null;
-  ctx.onCleanup(() => clearInterval(timer));
+  let timer = null, takeoutTimer = null;
+  ctx.onCleanup(() => { clearInterval(timer); clearInterval(takeoutTimer); });
 
   async function draw() {
     clearInterval(timer);
+    clearInterval(takeoutTimer);
     body.replaceChildren(h('div.loading-more', h('div.spinner')));
     try {
       if (tab === 'overview') await overview();
@@ -140,6 +141,7 @@ export async function adminView(ctx) {
     const poll = () => { timer = setInterval(async () => { try { const r = await get('/api/admin/scan'); drawJob(r.job); if (!r.job?.running) clearInterval(timer); } catch {} }, 1500); };
     if (job?.running) poll();
     body.replaceChildren(h('div.stack', { style: { gap: '18px' } },
+      await takeoutCard(users),
       h('section.card.stack',
         h('div.row', icon('folder'), h('h3.grow', 'Import existing photos from the NAS')),
         h('p.muted', { style: { margin: 0 } }, 'Index photos that are already on the share without moving or copying them. Files stay where they are; deleting them in WebPhoto only removes them from the library.'),
@@ -149,6 +151,63 @@ export async function adminView(ctx) {
         } }, icon('refresh'), 'Start scan'))),
       h('section.card', h('h3', 'Last scan'), status),
       await watchCard(users)));
+  }
+
+  async function takeoutCard(users) {
+    const { job } = await get('/api/admin/takeout');
+    const pathIn = h('input.input', { placeholder: 'e.g. Imports/Takeout  (relative to the NAS share)' });
+    const owner = h('select.input', users.map((u) => h('option', { value: u.id, selected: u.id === ctx.user.id }, `${u.displayName} (@${u.username})`)));
+    const opts = { includeEdited: false, includeLiveVideos: false };
+    const status = h('div');
+    const n = (x) => (x || 0).toLocaleString();
+    const drawJob = (j) => {
+      if (!j) return status.replaceChildren();
+      const pct = j.media ? Math.round((j.processed / j.media) * 100) : 0;
+      const state = j.running
+        ? h('span.row', h('div.spinner', { style: { width: '14px', height: '14px' } }), j.phase === 'reading' ? 'Reading the export…' : `Importing… ${pct}%`)
+        : j.error ? `Stopped: ${j.error}` : j.cancelled ? `Stopped ${relTime(j.finishedAt)} — start again to continue` : `Finished ${relTime(j.finishedAt)}`;
+      const skipped = [j.skippedEdited && `${n(j.skippedEdited)} edited copies`, j.skippedLive && `${n(j.skippedLive)} Live Photo clips`, j.skippedTrash && `${n(j.skippedTrash)} in trash`].filter(Boolean).join(', ');
+      status.replaceChildren(h('div.stack',
+        h('div.kv',
+          h('span.k', 'Status'), h('span', state),
+          h('span.k', 'Export'), h('span', `${j.path} · ${j.zips ? plural(j.zips, 'zip file') : 'extracted folders'} · ${n(j.media)} photos & videos · ${plural(j.albumsFound, 'album')}`),
+          j.phase !== 'reading' ? h('span.k', 'Progress') : null, j.phase !== 'reading' ? h('span', `${n(j.processed)} of ${n(j.media)}`) : null,
+          h('span.k', 'Imported'), h('span', `${n(j.imported)} new${j.duplicates ? ` · ${n(j.duplicates)} copies already in the library` : ''}${j.alreadyDone ? ` · ${n(j.alreadyDone)} from a previous run` : ''}`),
+          h('span.k', 'Google details'), h('span', `${n(j.withSidecar)} matched${j.withoutSidecar ? ` · ${n(j.withoutSidecar)} without (file’s own details used)` : ''}`),
+          h('span.k', 'Albums'), h('span', `${n(j.albumsCreated)} created · ${n(j.albumPhotos)} photos placed`),
+          skipped ? h('span.k', 'Skipped') : null, skipped ? h('span', skipped) : null,
+          h('span.k', 'Failed'), h('span', n(j.failed)),
+          j.running && j.current ? h('span.k', 'Current') : null, j.running && j.current ? h('span.mono', j.current) : null),
+        j.running ? h('div.meter', h('div', { style: { width: `${pct}%` } })) : null,
+        j.errors?.length ? h('details', h('summary', `${plural(j.errors.length, 'problem')}${j.errors.length >= 200 ? ' (first 200)' : ''}`),
+          h('div.mono.small', { style: { maxHeight: '240px', overflow: 'auto' } }, j.errors.map((e) => h('div', `${e.file} — ${e.error}`)))) : null,
+        j.running ? h('div', h('button.btn.sm', { onClick: async () => { await post('/api/admin/takeout/cancel').catch(toastError); } }, icon('x'), 'Stop')) : null));
+    };
+    const poll = () => {
+      clearInterval(takeoutTimer);
+      takeoutTimer = setInterval(async () => { try { const r = await get('/api/admin/takeout'); drawJob(r.job); if (!r.job?.running) clearInterval(takeoutTimer); } catch {} }, 1500);
+    };
+    drawJob(job);
+    if (job?.running) poll();
+    return h('section.card.stack',
+      h('div.row', icon('download'), h('h3.grow', 'Import from Google Photos')),
+      h('p.muted', { style: { margin: 0 } },
+        'Export your library at ', h('a', { href: 'https://takeout.google.com', target: '_blank', rel: 'noopener noreferrer' }, 'takeout.google.com'),
+        ' (choose only Google Photos, .zip, 50 GB parts), copy the zip files into a folder on the share, and import that folder. ',
+        'Zips are read directly; extracted folders work too. Photos are copied into the library once each, Google’s dates, locations, descriptions and favourites fill in what the files lack, and your Google albums are recreated. ',
+        'Safe to stop and run again.'),
+      h('div.grid-2', h('div.field', h('label', 'Folder with the Takeout files'), pathIn), h('div.field', h('label', 'Add to library of'), owner)),
+      h('div.row', h('div.grow', h('b', 'Also import edited copies'), h('div.muted.small', 'Google’s “-edited” versions, as separate photos. Originals are always imported.')),
+        switchEl(false, (v) => { opts.includeEdited = v; })),
+      h('div.row', h('div.grow', h('b', 'Also import Live Photo clips'), h('div.muted.small', 'The short video half of each Live Photo, as a separate video.')),
+        switchEl(false, (v) => { opts.includeLiveVideos = v; })),
+      h('div', h('button.btn.primary', { onClick: async () => {
+        try {
+          const r = await post('/api/admin/takeout', { path: pathIn.value.trim(), ownerId: +owner.value, ...opts, tzOffset: new Date().getTimezoneOffset() });
+          drawJob(r.job); poll();
+        } catch (e) { toastError(e); }
+      } }, icon('download'), 'Start import')),
+      status);
   }
 
   async function watchCard(users) {

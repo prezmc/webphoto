@@ -235,6 +235,33 @@ Notes:
 * **Auto-import folders** (Admin → Import) re-scan NAS folders on
   a schedule. Point one at the folder your phone's NAS app already syncs to.
 
+## Moving from Google Photos
+
+1. At [takeout.google.com](https://takeout.google.com), deselect everything, select
+   **Google Photos**, and export as **.zip** in **50 GB** parts. Google emails you
+   when it's ready (hours to a day).
+2. Copy the zip files, as they are, into a folder on the share, e.g.
+   `Imports/Takeout`. Extracted folders work too.
+3. In **Admin → Import → Import from Google Photos**, enter that folder and start.
+
+What happens:
+
+* **Copied once:** every photo and video is copied into the library once. Takeout
+  repeats a photo in each album folder it's in; those copies are recognised as the
+  same file.
+* **Details from Google's JSON:** each file's JSON fills in what the file itself
+  lacks: date taken, location, description, favourite, archived. The file's own
+  details are never overwritten. Items in Google's trash are skipped.
+* **Albums:** Google albums are recreated with their titles and descriptions. An
+  album that already exists with the same name is reused.
+* **Edits and Live Photos:** Google's `-edited` copies and the video half of Live
+  Photos are skipped unless you switch them on.
+* **Safe to repeat:** the import can be stopped and run again. Files imported
+  before are skipped, and photos you've since deleted are not brought back.
+
+Only what Google kept can be exported: items uploaded in "Storage saver" quality
+have no full-resolution original.
+
 ## Faces, map and privacy
 
 * **Faces.** Detection and grouping run entirely in the `webphoto-ml`
