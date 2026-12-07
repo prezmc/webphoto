@@ -3,7 +3,8 @@ FROM node:22-bookworm-slim
 
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+# CPU only: skip onnxruntime-node's CUDA download on x64 (not needed, and it 404s).
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --omit=dev --no-audit --no-fund
 
 COPY server.js faces.js ./
 
