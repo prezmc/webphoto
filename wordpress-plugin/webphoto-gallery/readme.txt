@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -88,6 +88,13 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.2.1 =
+* Classic editor: galleries show as a live preview instead of shortcode text; the pencil reopens the picker.
+* The Add WebPhoto button's icon now matches Add Media.
+* Faster pages: visitors never wait for WebPhoto once a gallery has loaded before. Older copies are shown instantly and refreshed in the background.
+* Gallery styles load in the page head only on pages with a gallery, and the browser connects to WebPhoto early. The lightbox script is deferred.
+* Saving settings no longer throws away saved galleries; "Refresh all galleries now" updates them in place.
 
 = 1.2.0 =
 * Updates now show up in WordPress, with one-click Update now and optional automatic updates.

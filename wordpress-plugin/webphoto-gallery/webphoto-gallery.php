@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       WebPhoto Gallery
  * Description:       Show public and link-shared WebPhoto albums on your site as a photo grid with a lightbox. Shortcodes [webphoto] and [webphoto_galleries], and a block.
- * Version:           1.2.0
+ * Version:           1.2.1
  * Requires at least: 6.1
  * Requires PHP:      7.4
  * Author:            WebPhoto
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WEBPHOTO_GALLERY_VERSION', '1.2.0' );
+define( 'WEBPHOTO_GALLERY_VERSION', '1.2.1' );
 define( 'WEBPHOTO_GALLERY_FILE', __FILE__ );
 define( 'WEBPHOTO_GALLERY_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WEBPHOTO_GALLERY_URL', plugin_dir_url( __FILE__ ) );
@@ -32,7 +32,7 @@ add_action( 'init', 'webphoto_gallery_init' );
 
 function webphoto_gallery_init() {
 	wp_register_style( 'webphoto-gallery', WEBPHOTO_GALLERY_URL . 'assets/gallery.css', array(), WEBPHOTO_GALLERY_VERSION );
-	wp_register_script( 'webphoto-gallery', WEBPHOTO_GALLERY_URL . 'assets/gallery.js', array(), WEBPHOTO_GALLERY_VERSION, true );
+	wp_register_script( 'webphoto-gallery', WEBPHOTO_GALLERY_URL . 'assets/gallery.js', array(), WEBPHOTO_GALLERY_VERSION, array( 'in_footer' => true, 'strategy' => 'defer' ) );
 	wp_localize_script(
 		'webphoto-gallery',
 		'webphotoGalleryL10n',
@@ -47,10 +47,12 @@ function webphoto_gallery_init() {
 		)
 	);
 
-	// The picker dialog, shared by the block and the classic editor's "Add WebPhoto" button.
-	wp_register_style( 'webphoto-gallery-picker', WEBPHOTO_GALLERY_URL . 'assets/picker.css', array(), WEBPHOTO_GALLERY_VERSION );
-	wp_register_script( 'webphoto-gallery-picker', WEBPHOTO_GALLERY_URL . 'assets/picker.js', array( 'wp-api-fetch' ), WEBPHOTO_GALLERY_VERSION, true );
-	wp_localize_script( 'webphoto-gallery-picker', 'webphotoGalleryPicker', webphoto_gallery_picker_strings() );
+	// The picker dialog, shared by the block and the classic editor's "Add WebPhoto" button. Editor only.
+	if ( is_admin() ) {
+		wp_register_style( 'webphoto-gallery-picker', WEBPHOTO_GALLERY_URL . 'assets/picker.css', array(), WEBPHOTO_GALLERY_VERSION );
+		wp_register_script( 'webphoto-gallery-picker', WEBPHOTO_GALLERY_URL . 'assets/picker.js', array( 'wp-api-fetch' ), WEBPHOTO_GALLERY_VERSION, true );
+		wp_localize_script( 'webphoto-gallery-picker', 'webphotoGalleryPicker', webphoto_gallery_picker_strings() );
+	}
 
 	add_shortcode( 'webphoto', 'webphoto_gallery_shortcode' );
 	add_shortcode( 'webphoto_galleries', 'webphoto_gallery_list_shortcode' );
@@ -121,4 +123,45 @@ function webphoto_gallery_picker_strings() {
 		'order'            => __( 'Chosen photos, in order', 'webphoto-gallery' ),
 		'dragHelp'         => __( 'Drag to change the order', 'webphoto-gallery' ),
 	);
+}
+
+add_action( 'wp_enqueue_scripts', 'webphoto_gallery_front_assets' );
+add_action( 'wp_head', 'webphoto_gallery_preconnect', 2 );
+
+/** Does the page being shown contain a WebPhoto gallery? (Posts and pages; widgets fall back to late loading.) */
+function webphoto_gallery_page_has_gallery() {
+	static $has = null;
+	if ( null !== $has ) {
+		return $has;
+	}
+	$has  = false;
+	$post = is_singular() ? get_post() : null;
+	if ( $post ) {
+		$c   = (string) $post->post_content;
+		$has = has_shortcode( $c, 'webphoto' ) || has_shortcode( $c, 'webphoto_galleries' ) || has_block( 'webphoto/gallery', $post );
+	}
+	return $has;
+}
+
+/** Load the gallery's small stylesheet in <head> on pages that use it, so it never flashes unstyled. Nothing loads on other pages. */
+function webphoto_gallery_front_assets() {
+	if ( webphoto_gallery_page_has_gallery() ) {
+		wp_enqueue_style( 'webphoto-gallery' );
+	}
+}
+
+/**
+ * Let browsers connect to WebPhoto while the page is still loading, so photos start sooner.
+ * Printed directly because WordPress's own resource hints drop the port (e.g. :8080).
+ */
+function webphoto_gallery_preconnect() {
+	if ( is_admin() || ! webphoto_gallery_page_has_gallery() ) {
+		return;
+	}
+	$p = wp_parse_url( webphoto_gallery_public_url() );
+	if ( empty( $p['host'] ) || empty( $p['scheme'] ) ) {
+		return;
+	}
+	$origin = $p['scheme'] . '://' . $p['host'] . ( isset( $p['port'] ) ? ':' . $p['port'] : '' );
+	printf( "<link rel='preconnect' href='%s' />\n", esc_url( $origin ) );
 }

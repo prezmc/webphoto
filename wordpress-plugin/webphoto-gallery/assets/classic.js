@@ -1,6 +1,33 @@
-/* Classic editor: "Add WebPhoto" opens the picker and inserts the shortcode. */
+/*
+ * Classic editor:
+ *  - "Add WebPhoto" opens the picker and inserts the shortcode.
+ *  - [webphoto] and [webphoto_galleries] show as a live preview in the visual editor
+ *    (like WordPress's own galleries); the pencil reopens the picker.
+ */
 ( function () {
 	'use strict';
+	var cfg = window.webphotoGalleryClassic || {};
+
+	function shortcode( attrs ) {
+		var clean = {};
+		Object.keys( attrs ).forEach( function ( k ) {
+			var v = attrs[ k ];
+			if ( v !== undefined && v !== null && v !== '' ) clean[ k ] = String( v ).replace( /["\[\]]/g, '' );
+		} );
+		return wp.shortcode.string( { tag: 'webphoto', attrs: clean, type: 'single' } );
+	}
+
+	// Apply a picker result to existing attributes, keeping layout options the user set.
+	function applyPick( attrs, r ) {
+		var a = Object.assign( {}, attrs );
+		a.gallery = r.gallery;
+		delete a.photos;
+		delete a.order;
+		if ( r.photos.length ) a.photos = r.photos.join( ',' );
+		else if ( r.order === 'oldest' ) a.order = 'oldest';
+		return a;
+	}
+
 	document.addEventListener( 'click', function ( e ) {
 		var btn = e.target.closest && e.target.closest( '.webphoto-add-button' );
 		if ( ! btn || ! window.WebPhotoPicker ) return;
@@ -8,8 +35,7 @@
 		var editorId = btn.getAttribute( 'data-editor' ) || 'content';
 		window.WebPhotoPicker.open( {
 			onSelect: function ( r ) {
-				var esc = function ( s ) { return String( s ).replace( /["\[\]]/g, '' ); };
-				var code = '[webphoto gallery="' + esc( r.gallery ) + '"' + ( r.photos.length ? ' photos="' + r.photos.map( esc ).join( ',' ) + '"' : ( r.order === 'oldest' ? ' order="oldest"' : '' ) ) + ']';
+				var code = shortcode( applyPick( {}, r ) );
 				if ( window.wpActiveEditor !== editorId ) window.wpActiveEditor = editorId;
 				if ( typeof window.send_to_editor === 'function' ) {
 					window.send_to_editor( '\n' + code + '\n' );
@@ -20,4 +46,35 @@
 			},
 		} );
 	} );
+
+	if ( ! window.wp || ! wp.mce || ! wp.mce.views || ! wp.apiFetch ) return;
+
+	var escapeHtml = function ( s ) { return String( s ).replace( /[&<>"]/g, function ( c ) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ c ]; } ); };
+	var head = cfg.css ? '<link rel="stylesheet" href="' + escapeHtml( cfg.css ) + '">' : '';
+	var note = function ( text ) { return '<p style="font:13px/1.5 sans-serif;color:#646970;margin:8px 0">' + escapeHtml( text ) + '</p>'; };
+
+	var preview = {
+		initialize: function () {
+			var self = this;
+			wp.apiFetch( { path: '/webphoto-gallery/v1/preview?text=' + encodeURIComponent( this.text ) } ).then( function ( r ) {
+				self.setIframes( head, r && r.html ? r.html : note( cfg.failed || 'Couldn’t load the preview.' ) );
+			} ).catch( function () {
+				self.setIframes( head, note( cfg.failed || 'Couldn’t load the preview.' ) );
+			} );
+		},
+	};
+
+	wp.mce.views.register( 'webphoto', Object.assign( {}, preview, {
+		edit: function ( text, update ) {
+			var found = wp.shortcode.next( 'webphoto', text );
+			var attrs = found ? Object.assign( {}, found.shortcode.attrs.named ) : {};
+			window.WebPhotoPicker.open( {
+				gallery: attrs.gallery || '',
+				photos: attrs.photos ? String( attrs.photos ).split( ',' ).map( function ( s ) { return s.trim(); } ).filter( Boolean ) : [],
+				order: attrs.order,
+				onSelect: function ( r ) { update( shortcode( applyPick( attrs, r ) ) ); },
+			} );
+		},
+	} ) );
+	wp.mce.views.register( 'webphoto_galleries', Object.assign( {}, preview ) );
 } )();

@@ -64,8 +64,12 @@ function webphoto_gallery_clean_url( $value ) {
 }
 
 function webphoto_gallery_sanitize_url( $value ) {
-	webphoto_gallery_clear_cache();
-	return webphoto_gallery_clean_url( $value );
+	$clean = webphoto_gallery_clean_url( $value );
+	// Saved galleries belong to the old address; keep them when the address didn't change.
+	if ( $clean !== webphoto_gallery_public_url() && $clean !== untrailingslashit( (string) get_option( 'webphoto_gallery_internal', '' ) ) ) {
+		webphoto_gallery_clear_cache();
+	}
+	return $clean;
 }
 
 /** An empty key field keeps the saved key; "Disconnect" removes it. */
@@ -103,7 +107,7 @@ function webphoto_gallery_handle_clear_cache() {
 		wp_die( esc_html__( 'You are not allowed to do that.', 'webphoto-gallery' ), 403 );
 	}
 	check_admin_referer( 'webphoto_gallery_clear_cache' );
-	webphoto_gallery_clear_cache();
+	webphoto_gallery_refresh_all();
 	wp_safe_redirect( add_query_arg( array( 'page' => 'webphoto-gallery', 'cache-cleared' => '1' ), admin_url( 'options-general.php' ) ) );
 	exit;
 }
@@ -119,7 +123,7 @@ function webphoto_gallery_settings_page() {
 	<div class="wrap webphoto-settings">
 		<h1><?php esc_html_e( 'WebPhoto Gallery', 'webphoto-gallery' ); ?></h1>
 		<?php if ( isset( $_GET['cache-cleared'] ) ) : // phpcs:ignore WordPress.Security.NonceVerification.Recommended ?>
-			<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Done. Galleries reload from WebPhoto on their next view.', 'webphoto-gallery' ); ?></p></div>
+			<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Done. All galleries on your site now match WebPhoto.', 'webphoto-gallery' ); ?></p></div>
 		<?php endif; ?>
 
 		<form method="post" action="options.php" id="webphoto-settings-form">

@@ -21,4 +21,8 @@
 .webphoto-keyline { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 .webphoto-refresh { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
 .webphoto-next p { font-size: 14px; }
-.wp-media-buttons .webphoto-add-button .dashicons { vertical-align: text-top; margin: 0 2px 0 -2px; font-size: 18px; }
+/* Same look as WordPress's own Add Media icon. */
+.wp-media-buttons .webphoto-add-button span.wp-media-buttons-icon { background: none; }
+.wp-media-buttons .webphoto-add-button span.wp-media-buttons-icon:before {
+	font: normal 18px/1 dashicons; content: "\f161"; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+}

@@ -63,7 +63,7 @@ function webphoto_gallery_parse_ref( $ref ) {
  *
  * @return array{status:int,body:array|null,error:string|null,headers:array}
  */
-function webphoto_gallery_http( $url, $key = '', $method = 'GET' ) {
+function webphoto_gallery_http( $url, $key = '', $method = 'GET', $timeout = 10 ) {
 	$headers = array( 'Accept' => 'application/json' );
 	if ( '' !== $key ) {
 		$headers['Authorization'] = 'Bearer ' . $key;
@@ -72,7 +72,7 @@ function webphoto_gallery_http( $url, $key = '', $method = 'GET' ) {
 		$url,
 		array(
 			'method'      => $method,
-			'timeout'     => 10,
+			'timeout'     => $timeout,
 			'redirection' => 2,
 			'headers'     => $headers,
 			'user-agent'  => 'WebPhoto-Gallery-WordPress/' . WEBPHOTO_GALLERY_VERSION,
@@ -97,11 +97,13 @@ function webphoto_gallery_http( $url, $key = '', $method = 'GET' ) {
 /**
  * GET a path under /api/public on the WebPhoto server, cached.
  *
- * When WebPhoto can't be reached, the last good answer (kept for a week) is used instead,
- * so a gallery doesn't vanish from the site while the server restarts.
+ * Visitors never wait for WebPhoto once a gallery has been loaded before: when the saved
+ * copy is older than the cache time, the page uses it straight away and a background job
+ * (WP-Cron) fetches a fresh one for the next visitor. The last good copy is kept for 30 days,
+ * which also covers WebPhoto being offline.
  *
  * @param string $path  Path under /api/public.
- * @param bool   $fresh Skip the cache (the editor's picker always wants the current state).
+ * @param bool   $fresh Always ask WebPhoto (editor picker, background refresh).
  * @return array{status:int,body:array|null,error:string|null}
  */
 function webphoto_gallery_get( $path, $fresh = false ) {
@@ -113,17 +115,25 @@ function webphoto_gallery_get( $path, $fresh = false ) {
 	if ( ! $fresh ) {
 		$cached = get_transient( $key );
 		if ( is_array( $cached ) ) {
-			return $cached;
+			return $cached; // Still fresh.
+		}
+		$last = get_transient( $key . '_ok' );
+		if ( is_array( $last ) ) {
+			webphoto_gallery_schedule_refresh( $path );
+			return $last; // Stale but good: show it now, refresh in the background.
 		}
 	}
+	return webphoto_gallery_fetch( $base, $key, $path, $fresh ? 10 : 5 );
+}
 
-	$res    = webphoto_gallery_http( $base . '/api/public' . $path );
+/** Ask WebPhoto now and store the answer. */
+function webphoto_gallery_fetch( $base, $key, $path, $timeout ) {
+	$res    = webphoto_gallery_http( $base . '/api/public' . $path, '', 'GET', $timeout );
 	$result = array( 'status' => $res['status'], 'body' => $res['body'], 'error' => $res['error'] );
 	$down   = 0 === $res['status'] || $res['status'] >= 500;
 
 	if ( ! $result['error'] ) {
-		set_transient( $key . '_ok', $result, WEEK_IN_SECONDS );
-		webphoto_gallery_remember_key( $key . '_ok' );
+		set_transient( $key . '_ok', $result, 30 * DAY_IN_SECONDS );
 		$ttl = webphoto_gallery_cache_seconds();
 	} else {
 		if ( $down ) {
@@ -131,35 +141,78 @@ function webphoto_gallery_get( $path, $fresh = false ) {
 			if ( is_array( $last ) ) {
 				$result = $last; // WebPhoto is offline: keep showing what we had.
 			}
+		} else {
+			delete_transient( $key . '_ok' ); // Gone for real (sharing turned off, deleted): stop showing it.
 		}
 		$ttl = MINUTE_IN_SECONDS; // Don't hammer a server that is down, but recover quickly.
 	}
 
 	if ( $ttl > 0 ) {
 		set_transient( $key, $result, $ttl );
-		webphoto_gallery_remember_key( $key );
 	}
+	webphoto_gallery_remember_key( $key, $path );
 	return $result;
 }
 
-/** Keep a list of our transient keys so "Clear cache" can remove them on any object cache. */
-function webphoto_gallery_remember_key( $key ) {
-	$keys = get_option( 'webphoto_gallery_cache_keys', array() );
-	if ( ! is_array( $keys ) ) {
-		$keys = array();
-	}
-	if ( ! in_array( $key, $keys, true ) ) {
-		$keys[] = $key;
-		update_option( 'webphoto_gallery_cache_keys', array_slice( $keys, -1000 ), false );
+add_action( 'webphoto_gallery_refresh', 'webphoto_gallery_refresh_path' );
+
+/** Background refresh (WP-Cron); runs after the visitor's page has been sent. */
+function webphoto_gallery_refresh_path( $path ) {
+	$base = webphoto_gallery_fetch_url();
+	if ( '' !== $base && is_string( $path ) ) {
+		webphoto_gallery_fetch( $base, 'webphoto_' . md5( $base . '|' . $path ), $path, 10 );
 	}
 }
 
+function webphoto_gallery_schedule_refresh( $path ) {
+	if ( ! wp_next_scheduled( 'webphoto_gallery_refresh', array( $path ) ) ) {
+		wp_schedule_single_event( time(), 'webphoto_gallery_refresh', array( $path ) );
+	}
+}
+
+/** Remember which paths we cache (key => path), so they can be cleared or refreshed together. */
+function webphoto_gallery_remember_key( $key, $path ) {
+	$keys = get_option( 'webphoto_gallery_cache_keys', array() );
+	if ( ! is_array( $keys ) || ( $keys && isset( $keys[0] ) ) ) {
+		$keys = array(); // Older plugin versions kept a plain list.
+	}
+	if ( ! isset( $keys[ $key ] ) ) {
+		$keys[ $key ] = (string) $path;
+		update_option( 'webphoto_gallery_cache_keys', array_slice( $keys, -1000, null, true ), false );
+	}
+}
+
+/** Forget everything (address changed, uninstall). */
 function webphoto_gallery_clear_cache() {
 	$keys = get_option( 'webphoto_gallery_cache_keys', array() );
-	foreach ( (array) $keys as $key ) {
+	foreach ( (array) $keys as $k => $v ) {
+		$key = is_string( $k ) ? $k : (string) $v;
 		delete_transient( $key );
+		delete_transient( $key . '_ok' );
 	}
 	update_option( 'webphoto_gallery_cache_keys', array(), false );
+}
+
+/**
+ * "Refresh all galleries now": fetch every known gallery again here, in the admin's request,
+ * so visitors get the new version without anyone waiting. Stops after 25 seconds; anything
+ * left is refreshed in the background.
+ */
+function webphoto_gallery_refresh_all() {
+	$base  = webphoto_gallery_fetch_url();
+	$keys  = get_option( 'webphoto_gallery_cache_keys', array() );
+	$start = microtime( true );
+	foreach ( (array) $keys as $key => $path ) {
+		if ( ! is_string( $key ) ) {
+			continue;
+		}
+		delete_transient( $key );
+		if ( '' === $base || microtime( true ) - $start > 25 ) {
+			webphoto_gallery_schedule_refresh( $path );
+			continue;
+		}
+		webphoto_gallery_fetch( $base, $key, $path, 10 );
+	}
 }
 
 /**

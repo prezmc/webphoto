@@ -27,6 +27,5 @@
 		"spacing": { "margin": true }
 	},
 	"editorScript": "file:./index.js",
-	"editorStyle": "webphoto-gallery-picker",
-	"style": "webphoto-gallery"
+	"editorStyle": [ "webphoto-gallery-picker", "webphoto-gallery" ]
 }
