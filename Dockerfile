@@ -29,7 +29,7 @@ COPY docker/entrypoint.sh /entrypoint.sh
 
 RUN chmod +x /entrypoint.sh \
     && mkdir -p /photos /cache /data \
-    && chown -R node:node /cache /data /app
+    && chown -R node:node /photos /cache /data /app
 
 EXPOSE 8080
 VOLUME ["/cache", "/data"]

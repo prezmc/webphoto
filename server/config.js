@@ -6,6 +6,16 @@ import crypto from 'node:crypto';
 const env = process.env;
 const num = (v, d) => (v !== undefined && v !== '' && Number.isFinite(+v) ? +v : d);
 
+// Express "trust proxy": true/false, a hop count (1, 2…), or a comma-separated
+// list of IPs/subnets/names (loopback, 10.0.0.0/8…). Env values are strings.
+function parseTrustProxy(v) {
+  const s = (v || '').trim().toLowerCase();
+  if (!s || ['false', 'no', 'off', '0'].includes(s)) return false;
+  if (['true', 'yes', 'on'].includes(s)) return true;
+  if (/^\d+$/.test(s)) return +s;
+  return s.split(',').map((x) => x.trim()).filter(Boolean);
+}
+
 export const config = {
   appName: env.APP_NAME || 'WebPhoto',
   version: '1.0.0',
@@ -28,7 +38,7 @@ export const config = {
   cookieSecure: env.COOKIE_SECURE === 'true',
   sessionDays: num(env.SESSION_DAYS, 30),
   trashDays: num(env.TRASH_DAYS, 30),
-  trustProxy: env.TRUST_PROXY ? (env.TRUST_PROXY === 'true' ? true : env.TRUST_PROXY) : false,
+  trustProxy: parseTrustProxy(env.TRUST_PROXY),
   storageHealthIntervalMs: num(env.STORAGE_CHECK_SECONDS, 30) * 1000,
 
   // Optional local ML service for smart (semantic) search. Empty = disabled.
