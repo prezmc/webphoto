@@ -55,6 +55,7 @@ function publicPhoto(a, p, { details = false } = {}) {
     id: s.id, version: s.version, width: s.width, height: s.height, edited: s.edited, type: s.type, duration: s.duration,
     takenAt: m.date ? s.takenAt : null,
     filename: m.filename ? s.filename : null,
+    description: m.caption ? s.description : undefined,
   };
   if (!details) return out;
   const d = photoDetails(p, { publicView: true });

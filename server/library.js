@@ -32,6 +32,7 @@ export function photoSummary(p) {
     type: p.media_type === 'video' ? 'video' : 'photo',
     duration: p.duration ?? undefined,
     locked: p.locked ? true : undefined,
+    description: p.description || undefined, // caption, shown over the photo in the viewer
   };
 }
 

@@ -21,7 +21,8 @@ export function openViewer(opts) {
   const img = h('img', { alt: '', draggable: false });
   const video = h('video.hidden', { controls: true, playsInline: true, preload: 'metadata' });
   const vmsg = h('div.vmsg.hidden');
-  const stage = h('div.stage', img, video, vmsg);
+  const caption = h('div.vcaption.hidden');
+  const stage = h('div.stage', img, video, vmsg, caption);
   const title = h('div.vtitle');
   const favBtn = h('button.icon-btn.fav', { title: 'Favorite (F)', onClick: () => toggleFav() }, icon('heart'));
   const editBtn = h('button.icon-btn', { title: 'Edit (E)', onClick: () => edit() }, icon('sliders'));
@@ -56,6 +57,15 @@ export function openViewer(opts) {
     drawInfo();
   }
 
+  /** The photo's caption, over the bottom of the photo (hidden while zoomed). */
+  function updateCaption() {
+    const p = cur();
+    const text = (p?.description || '').trim();
+    caption.textContent = text;
+    caption.classList.toggle('hidden', !text || zoom.s > 1);
+    caption.classList.toggle('over-video', !!p && isVideo(p));
+  }
+
   function show() {
     const p = cur();
     if (!p) return close();
@@ -84,6 +94,7 @@ export function openViewer(opts) {
     if (albumMode()) refreshSocialButtons(p);
     moreBtn.classList.toggle('hidden', mode === 'public');
     dlBtn.classList.toggle('hidden', mode === 'public' && !opts.allowDownload);
+    updateCaption();
     drawInfo();
   }
 
@@ -239,7 +250,7 @@ export function openViewer(opts) {
     if (owner) {
       desc = h('textarea.input', { placeholder: 'Add a caption', value: d.description || '' });
       desc.addEventListener('change', async () => {
-        try { const r = await patch(`/api/photos/${p.id}`, { description: desc.value }); d.description = r.photo.description; toast('Caption saved'); } catch (e) { toastError(e); }
+        try { const r = await patch(`/api/photos/${p.id}`, { description: desc.value }); d.description = r.photo.description; p.description = r.photo.description || undefined; if (cur() === p) updateCaption(); opts.onUpdate?.(p); toast('Caption saved'); } catch (e) { toastError(e); }
       });
       desc.addEventListener('keydown', (e) => e.stopPropagation());
     } else if (d.description) desc = h('p', d.description);
@@ -397,6 +408,7 @@ export function openViewer(opts) {
     img.style.transformOrigin = 'center center';
     img.style.transform = `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})`;
     img.classList.toggle('zoomed', zoom.s > 1);
+    updateCaption();
     if (zoom.s > 1.6 && !img.dataset.full) {
       const p = cur();
       const big = new Image();
