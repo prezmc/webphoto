@@ -1,0 +1,115 @@
+/* WebPhoto picker dialog (block editor and classic editor). */
+html.wpp-open { overflow: hidden; }
+.wpp [hidden] { display: none !important; }
+.wpp-backdrop {
+	position: fixed; inset: 0; z-index: 160000; background: rgba(0, 0, 0, .55);
+	display: flex; align-items: center; justify-content: center; padding: 24px;
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+	font-size: 13px; color: #1e1e1e;
+}
+.wpp {
+	background: #fff; border-radius: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, .35);
+	width: min(1100px, 100%); height: min(780px, 100%); display: flex; flex-direction: column; overflow: hidden;
+}
+.wpp-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 14px 24px; border-bottom: 1px solid #e0e0e0; }
+.wpp-title { flex: 1; margin: 0; font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wpp-iconbtn {
+	appearance: none; border: 0; background: transparent; width: 36px; height: 36px; border-radius: 6px;
+	font-size: 26px; line-height: 1; cursor: pointer; color: #1e1e1e; display: inline-flex; align-items: center; justify-content: center;
+}
+.wpp-iconbtn:hover { background: #f0f0f0; }
+.wpp-iconbtn:focus-visible, .wpp button:focus-visible, .wpp input:focus-visible { outline: 2px solid #3858e9; outline-offset: 1px; }
+.wpp-back { margin-left: -12px; font-size: 32px; }
+
+.wpp-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 24px 24px; }
+.wpp-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.wpp-search { margin-left: auto; min-width: 220px; height: 36px; padding: 0 12px; border: 1px solid #949494; border-radius: 6px; font-size: 14px; }
+.wpp-tabs { display: flex; gap: 4px; background: #f0f0f0; border-radius: 8px; padding: 3px; }
+.wpp-tab, .wpp-seg-btn {
+	appearance: none; border: 0; background: transparent; padding: 7px 14px; border-radius: 6px; cursor: pointer;
+	font-size: 13px; font-weight: 500; color: #1e1e1e; display: inline-flex; gap: 6px; align-items: center;
+}
+.wpp-tab[aria-selected="true"], .wpp-seg-btn[aria-checked="true"] { background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .15); }
+.wpp-tab-count { background: #ddd; border-radius: 9px; padding: 0 7px; font-size: 11px; line-height: 18px; }
+.wpp-seg { display: flex; gap: 4px; background: #f0f0f0; border-radius: 8px; padding: 3px; }
+.wpp-meta { color: #757575; }
+.wpp-pick-tools { margin-left: auto; display: flex; gap: 16px; }
+.wpp-note { color: #757575; margin: -4px 0 14px; }
+.wpp-note-bad { color: #b32d2e; }
+
+.wpp-grid { display: grid; gap: 16px; }
+.wpp-albums { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.wpp-photos { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.wpp-wide { grid-column: 1 / -1; }
+
+.wpp-card {
+	appearance: none; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; border-radius: 8px;
+	display: flex; flex-direction: column; gap: 2px; color: inherit; font: inherit;
+}
+.wpp-cover { display: block; aspect-ratio: 3 / 2; border-radius: 8px; overflow: hidden; background: #f0f0f0; margin-bottom: 6px; position: relative; }
+.wpp-cover img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s ease; }
+.wpp-cover-blank { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 28px; opacity: .6; }
+.wpp-card:hover .wpp-cover img { transform: scale(1.04); }
+.wpp-card:hover .wpp-cover, .wpp-card:focus-visible .wpp-cover { box-shadow: 0 0 0 3px #3858e9; }
+.wpp-card-title { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wpp-card-meta { color: #757575; font-size: 12px; }
+.wpp-card.is-locked { cursor: not-allowed; opacity: .6; }
+.wpp-card.is-locked:hover .wpp-cover { box-shadow: none; }
+
+.wpp-photo {
+	appearance: none; border: 0; padding: 0; position: relative; aspect-ratio: 1 / 1; border-radius: 6px; overflow: hidden;
+	background: #f0f0f0; display: block; width: 100%;
+}
+.wpp-photo img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .15s ease; }
+.is-picking .wpp-photo { cursor: pointer; }
+.is-picking .wpp-photo:hover img { transform: scale(1.04); }
+.wpp-photo.is-on { box-shadow: inset 0 0 0 4px #3858e9; }
+.wpp-photo.is-on img { transform: scale(.9); border-radius: 4px; }
+.wpp-check {
+	position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%;
+	border: 2px solid #fff; background: rgba(0, 0, 0, .25); color: #fff; font-weight: 700; font-size: 12px;
+	display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+}
+.wpp-photo.is-on .wpp-check { background: #3858e9; }
+.wpp-video { position: absolute; left: 6px; bottom: 6px; width: 22px; height: 22px; border-radius: 50%; background: rgba(0, 0, 0, .6); }
+.wpp-video::after { content: ""; position: absolute; left: 8px; top: 6px; border-style: solid; border-width: 5px 0 5px 8px; border-color: transparent transparent transparent #fff; }
+
+.wpp-pasterow { display: flex; gap: 8px; margin-top: 24px; padding-top: 16px; border-top: 1px solid #f0f0f0; }
+.wpp-paste { flex: 1; height: 36px; padding: 0 12px; border: 1px solid #949494; border-radius: 6px; font-size: 14px; }
+.wpp-pasterow .button { height: 36px; }
+
+.wpp-empty { color: #757575; text-align: center; padding: 48px 16px; font-size: 14px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.wpp-empty p { margin: 0; max-width: 440px; }
+.wpp-problem { color: #1e1e1e; }
+.wpp-spinner { width: 24px; height: 24px; border: 3px solid #ddd; border-top-color: #3858e9; border-radius: 50%; animation: wpp-spin .8s linear infinite; }
+@keyframes wpp-spin { to { transform: rotate(360deg); } }
+
+.wpp-foot { display: flex; align-items: center; gap: 16px; padding: 12px 24px; border-top: 1px solid #e0e0e0; background: #fafafa; }
+.wpp-foot-left { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.wpp-foot-right { display: flex; gap: 8px; }
+.wpp .wpp-btn { height: 36px; padding: 0 16px; font-size: 13px; }
+.wpp-tray { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; overflow-x: auto; max-width: 100%; }
+.wpp-tray-item { flex: none; width: 40px; height: 40px; border-radius: 4px; overflow: hidden; cursor: grab; margin: 0; outline: 2px solid transparent; }
+.wpp-tray-item img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.wpp-tray-item.is-drag { opacity: .4; }
+.wpp-tray-item.is-over { outline-color: #3858e9; }
+.wpp-tray-help { color: #757575; white-space: nowrap; font-size: 12px; }
+
+@media (max-width: 700px) {
+	.wpp-backdrop { padding: 0; }
+	.wpp { border-radius: 0; height: 100%; }
+	.wpp-body { padding: 12px 16px 16px; }
+	.wpp-search { margin-left: 0; width: 100%; }
+	.wpp-albums { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+	.wpp-photos { grid-template-columns: repeat(3, 1fr); }
+	.wpp-foot { flex-wrap: wrap; padding: 10px 16px; }
+	.wpp-tray-help { display: none; }
+}
+
+/* Block editor: selected-album summary in the sidebar */
+.webphoto-block-summary { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+.webphoto-block-summary strong { display: block; }
+.webphoto-block-placeholder .components-placeholder__fieldset { flex-direction: column; align-items: flex-start; gap: 12px; }
+.webphoto-block-placeholder .webphoto-or { color: #757575; }
+.webphoto-block-paste { display: flex; gap: 8px; width: 100%; max-width: 520px; }
+.webphoto-block-paste .components-base-control { flex: 1; }

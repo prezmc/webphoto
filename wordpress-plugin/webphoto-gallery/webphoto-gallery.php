@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       WebPhoto Gallery
  * Description:       Show public and link-shared WebPhoto albums on your site as a photo grid with a lightbox. Shortcodes [webphoto] and [webphoto_galleries], and a block.
- * Version:           1.0.0
+ * Version:           1.1.0
  * Requires at least: 6.1
  * Requires PHP:      7.4
  * Author:            WebPhoto
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WEBPHOTO_GALLERY_VERSION', '1.0.0' );
+define( 'WEBPHOTO_GALLERY_VERSION', '1.1.0' );
 define( 'WEBPHOTO_GALLERY_FILE', __FILE__ );
 define( 'WEBPHOTO_GALLERY_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WEBPHOTO_GALLERY_URL', plugin_dir_url( __FILE__ ) );
@@ -23,6 +23,8 @@ define( 'WEBPHOTO_GALLERY_URL', plugin_dir_url( __FILE__ ) );
 require_once WEBPHOTO_GALLERY_DIR . 'includes/api.php';
 require_once WEBPHOTO_GALLERY_DIR . 'includes/render.php';
 require_once WEBPHOTO_GALLERY_DIR . 'includes/settings.php';
+require_once WEBPHOTO_GALLERY_DIR . 'includes/rest.php';
+require_once WEBPHOTO_GALLERY_DIR . 'includes/classic.php';
 
 add_action( 'init', 'webphoto_gallery_init' );
 
@@ -43,6 +45,11 @@ function webphoto_gallery_init() {
 		)
 	);
 
+	// The picker dialog, shared by the block and the classic editor's "Add WebPhoto" button.
+	wp_register_style( 'webphoto-gallery-picker', WEBPHOTO_GALLERY_URL . 'assets/picker.css', array(), WEBPHOTO_GALLERY_VERSION );
+	wp_register_script( 'webphoto-gallery-picker', WEBPHOTO_GALLERY_URL . 'assets/picker.js', array( 'wp-api-fetch' ), WEBPHOTO_GALLERY_VERSION, true );
+	wp_localize_script( 'webphoto-gallery-picker', 'webphotoGalleryPicker', webphoto_gallery_picker_strings() );
+
 	add_shortcode( 'webphoto', 'webphoto_gallery_shortcode' );
 	add_shortcode( 'webphoto_galleries', 'webphoto_gallery_list_shortcode' );
 
@@ -58,4 +65,50 @@ function webphoto_gallery_action_links( $links ) {
 	$url = admin_url( 'options-general.php?page=webphoto-gallery' );
 	array_unshift( $links, '<a href="' . esc_url( $url ) . '">' . esc_html__( 'Settings', 'webphoto-gallery' ) . '</a>' );
 	return $links;
+}
+
+function webphoto_gallery_picker_strings() {
+	return array(
+		'title'            => __( 'Add photos from WebPhoto', 'webphoto-gallery' ),
+		'back'             => __( 'All albums', 'webphoto-gallery' ),
+		'close'            => __( 'Close', 'webphoto-gallery' ),
+		'cancel'           => __( 'Cancel', 'webphoto-gallery' ),
+		'loading'          => __( 'Loading…', 'webphoto-gallery' ),
+		'retry'            => __( 'Try again', 'webphoto-gallery' ),
+		'failed'           => __( 'Couldn’t reach WebPhoto.', 'webphoto-gallery' ),
+		'openSettings'     => __( 'Open WebPhoto Gallery settings', 'webphoto-gallery' ),
+		'notConfigured'    => __( 'Connect WordPress to your WebPhoto server first. It only takes a moment.', 'webphoto-gallery' ),
+		'search'           => __( 'Search albums', 'webphoto-gallery' ),
+		'tabPublic'        => __( 'Public galleries', 'webphoto-gallery' ),
+		'tabShared'        => __( 'Shared by link', 'webphoto-gallery' ),
+		'pastePlaceholder' => __( 'Or paste a WebPhoto album link', 'webphoto-gallery' ),
+		'pasteLabel'       => __( 'WebPhoto album link', 'webphoto-gallery' ),
+		'open'             => __( 'Open', 'webphoto-gallery' ),
+		'connectHint'      => __( 'To pick albums you’ve shared by link, connect your WebPhoto account in the plugin settings. It takes a minute.', 'webphoto-gallery' ),
+		'noMatch'          => __( 'No albums match.', 'webphoto-gallery' ),
+		'noShared'         => __( 'No albums are shared by link yet. In WebPhoto, open an album and choose Share.', 'webphoto-gallery' ),
+		'noPublic'         => __( 'No public galleries yet. In WebPhoto, open an album, choose Share and make it public.', 'webphoto-gallery' ),
+		/* translators: %1$s: number of photos */
+		'onePhoto'         => __( '%1$s photo', 'webphoto-gallery' ),
+		/* translators: %1$s: number of photos */
+		'manyPhotos'       => __( '%1$s photos', 'webphoto-gallery' ),
+		'locked'           => __( 'Password protected', 'webphoto-gallery' ),
+		'lockedHelp'       => __( 'This album has a password, so it can’t be shown on your site.', 'webphoto-gallery' ),
+		'showWhat'         => __( 'What to show', 'webphoto-gallery' ),
+		'wholeAlbum'       => __( 'Whole album', 'webphoto-gallery' ),
+		'choosePhotos'     => __( 'Choose photos', 'webphoto-gallery' ),
+		'selectAll'        => __( 'Select all', 'webphoto-gallery' ),
+		'clear'            => __( 'Clear', 'webphoto-gallery' ),
+		'allHelp'          => __( 'Shows every photo in the album. Photos you add to it later in WebPhoto appear on your site by themselves.', 'webphoto-gallery' ),
+		'pickHelp'         => __( 'Click photos in the order you want them shown. Click again to remove.', 'webphoto-gallery' ),
+		'photo'            => __( 'Photo', 'webphoto-gallery' ),
+		'addAlbum'         => __( 'Add album', 'webphoto-gallery' ),
+		/* translators: %1$s: number of photos */
+		'addOne'           => __( 'Add %1$s photo', 'webphoto-gallery' ),
+		/* translators: %1$s: number of photos */
+		'addMany'          => __( 'Add %1$s photos', 'webphoto-gallery' ),
+		'addNone'          => __( 'Choose some photos', 'webphoto-gallery' ),
+		'order'            => __( 'Chosen photos, in order', 'webphoto-gallery' ),
+		'dragHelp'         => __( 'Drag to change the order', 'webphoto-gallery' ),
+	);
 }

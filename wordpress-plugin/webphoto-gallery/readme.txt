@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,8 @@ WebPhoto Gallery embeds albums from a [WebPhoto](https://github.com/prezmc/webph
 * **Public galleries** (the ones listed under Public galleries, with links like `https://photos.example.com/g/summer-trip`)
 * **Albums shared by link** (`https://photos.example.com/s/…`)
 
+No links or codes to copy: click **Choose from WebPhoto** in the block (or **Add WebPhoto** in the classic editor), pick an album from its cover pictures, and add the whole album or just the photos you want, in the order you want.
+
 Photos appear as a responsive square grid or an uncropped masonry layout. Clicking a photo opens a lightbox with keyboard, swipe and screen-reader support; videos play in it too.
 
 Each album's sharing settings in WebPhoto are respected:
@@ -26,13 +28,18 @@ Each album's sharing settings in WebPhoto are respected:
 * Password-protected albums are never embedded. Visitors see the album title and a link to open it on WebPhoto, where they enter the password.
 * Private albums, expired links and albums whose sharing was turned off can't be shown at all.
 
-Album data is fetched by WordPress from WebPhoto's public, no-login API and cached (15 minutes by default). Photos load directly from your WebPhoto server.
+= Staying up to date =
+
+Nothing is copied into WordPress. Galleries are read from WebPhoto and remembered for a short while (15 minutes by default) to keep pages fast, so photos you add to or remove from an album show up on your site by themselves. If you chose particular photos, only those are shown. If WebPhoto is briefly offline, pages keep the last good copy of the gallery instead of showing nothing.
 
 = Shortcodes =
 
 `[webphoto gallery="summer-trip"]`
 
+You don't need to type these: the picker inserts them. For reference:
+
 * `gallery` — a public gallery name (the part after `/g/`), a public gallery link, or a shared album link. Required.
+* `photos` — photo IDs to show, in order (set by the picker). Leave out to show the whole album.
 * `columns` — 1 to 8 (default 4).
 * `layout` — `grid` (square crops, default) or `masonry` (whole photos).
 * `limit` — show at most this many photos, with a "See all" link (default 0 = all).
@@ -43,14 +50,19 @@ Album data is fetched by WordPress from WebPhoto's public, no-login API and cach
 
 = Block =
 
-Add the **WebPhoto Gallery** block and paste a gallery or shared link. The same options are in the block sidebar.
+Add the **WebPhoto Gallery** block and click **Choose from WebPhoto**. Use **Change album** and **Choose photos** in the block toolbar to change it later; layout options are in the block sidebar.
+
+= Classic editor =
+
+Click **Add WebPhoto** next to Add Media. The same picker opens and the gallery is inserted for you.
 
 == Installation ==
 
 1. Upload the `webphoto-gallery` folder to `/wp-content/plugins/`, or upload the zip under Plugins → Add New → Upload Plugin.
 2. Activate the plugin.
-3. Go to Settings → WebPhoto Gallery and enter the HTTPS address of your WebPhoto server (the address visitors use). The page shows whether WordPress can reach it and lists your public galleries with ready-made shortcodes.
-4. If WordPress runs on the same network as WebPhoto, you can also give a local address for WordPress to fetch album data from. Photos still load from the public address.
+3. Go to Settings → WebPhoto Gallery and enter the address you use to open WebPhoto. It checks the connection as you type.
+4. Optional: to pick albums shared by link (not just public galleries), create a read-only API key in WebPhoto under Settings → API keys and paste it in. The key stays on your server and only link-shared albums without a password are offered.
+5. If WordPress runs on the same network as WebPhoto and can't reach the public address, open "WordPress is on the same network as WebPhoto" and give the local address. Photos still load from the public address.
 
 Use a WebPhoto version that ships this plugin (the `wordpress-plugin` folder in its repository): earlier versions tell browsers not to load their images on other sites, so the grid would stay empty.
 
@@ -58,7 +70,7 @@ Use a WebPhoto version that ships this plugin (the `wordpress-plugin` folder in 
 
 = Why don't new photos show up straight away? =
 
-Album data is cached. Use **Clear cache** on the settings page, or set the cache time to 0 while you set things up.
+Album data is remembered for a few minutes to keep pages fast. Click **Refresh all galleries now** on the settings page to update straight away.
 
 = Can I show a password-protected album? =
 
@@ -69,6 +81,13 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.1.0 =
+* Visual picker: choose albums from their covers, search, and pick individual photos in any order (drag to reorder).
+* "Add WebPhoto" button for the classic editor.
+* Optional WebPhoto account key to pick albums shared by link.
+* Settings check the connection as you type and explain what to fix.
+* Galleries keep their last good copy if WebPhoto is briefly offline.
 
 = 1.0.0 =
 * First release: [webphoto] and [webphoto_galleries] shortcodes, WebPhoto Gallery block, lightbox, settings page with connection check and cache control.

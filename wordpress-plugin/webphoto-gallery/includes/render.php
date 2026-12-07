@@ -37,6 +37,7 @@ function webphoto_gallery_shortcode( $atts ) {
 	$atts = shortcode_atts(
 		array(
 			'gallery'     => '',
+			'photos'      => '',
 			'columns'     => 4,
 			'layout'      => 'grid',
 			'limit'       => 0,
@@ -55,6 +56,7 @@ function webphoto_gallery_block_render( $attributes ) {
 	$a    = is_array( $attributes ) ? $attributes : array();
 	$atts = array(
 		'gallery'     => isset( $a['gallery'] ) ? $a['gallery'] : '',
+		'photos'      => isset( $a['photos'] ) && is_array( $a['photos'] ) ? implode( ',', $a['photos'] ) : '',
 		'columns'     => isset( $a['columns'] ) ? $a['columns'] : 4,
 		'layout'      => isset( $a['layout'] ) ? $a['layout'] : 'grid',
 		'limit'       => isset( $a['limit'] ) ? $a['limit'] : 0,
@@ -99,6 +101,27 @@ function webphoto_gallery_render_album( $atts ) {
 	$album  = $data['album'];
 	$token  = $data['token'];
 	$photos = $data['photos'];
+	// Hand-picked photos, in the order they were picked. Photos later removed from the album just drop out.
+	$picked = array_values( array_filter( array_map( 'trim', explode( ',', (string) ( isset( $atts['photos'] ) ? $atts['photos'] : '' ) ) ), function ( $id ) {
+		return '' !== $id && preg_match( '~^[A-Za-z0-9_-]+$~', $id );
+	} ) );
+	if ( $picked ) {
+		$by_id = array();
+		foreach ( $photos as $p ) {
+			if ( isset( $p['id'] ) ) {
+				$by_id[ (string) $p['id'] ] = $p;
+			}
+		}
+		$photos = array();
+		foreach ( $picked as $id ) {
+			if ( isset( $by_id[ $id ] ) ) {
+				$photos[] = $by_id[ $id ];
+			}
+		}
+		if ( ! $photos ) {
+			return webphoto_gallery_notice( __( 'None of the chosen photos are in this album any more. Choose photos again.', 'webphoto-gallery' ) );
+		}
+	}
 	$total  = count( $photos );
 	if ( $limit > 0 ) {
 		$photos = array_slice( $photos, 0, $limit );

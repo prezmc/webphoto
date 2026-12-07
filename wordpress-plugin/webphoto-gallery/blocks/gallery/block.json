@@ -10,6 +10,8 @@
 	"textdomain": "webphoto-gallery",
 	"attributes": {
 		"gallery": { "type": "string", "default": "" },
+		"albumTitle": { "type": "string", "default": "" },
+		"photos": { "type": "array", "items": { "type": "string" }, "default": [] },
 		"columns": { "type": "number", "default": 4 },
 		"layout": { "type": "string", "enum": [ "grid", "masonry" ], "default": "grid" },
 		"limit": { "type": "number", "default": 0 },
@@ -24,5 +26,6 @@
 		"spacing": { "margin": true }
 	},
 	"editorScript": "file:./index.js",
+	"editorStyle": "webphoto-gallery-picker",
 	"style": "webphoto-gallery"
 }

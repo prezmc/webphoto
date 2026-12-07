@@ -1,0 +1,24 @@
+.webphoto-settings { max-width: 760px; }
+.webphoto-card { background: #fff; border: 1px solid #dcdcde; border-radius: 8px; padding: 4px 24px 20px; margin: 16px 0; }
+.webphoto-card h2 { display: flex; align-items: center; gap: 10px; font-size: 1.15em; }
+.webphoto-step { display: inline-flex; width: 26px; height: 26px; border-radius: 50%; background: #2271b1; color: #fff; font-size: 13px; align-items: center; justify-content: center; flex: none; }
+.webphoto-optional { font-weight: 400; font-size: 12px; color: #646970; background: #f0f0f1; border-radius: 10px; padding: 1px 8px; }
+.webphoto-wide { width: 100%; max-width: 520px; font-size: 14px; padding: 6px 10px; }
+.webphoto-status { margin: 8px 0 0; min-height: 0; padding-left: 26px; position: relative; }
+.webphoto-status:empty { display: none; }
+.webphoto-status::before { position: absolute; left: 0; top: -1px; font: 18px/1 dashicons; }
+.webphoto-status.is-ok { color: #00702a; }
+.webphoto-status.is-ok::before { content: "\f147"; }
+.webphoto-status.is-bad { color: #b32d2e; }
+.webphoto-status.is-bad::before { content: "\f534"; }
+.webphoto-status.is-wait { color: #646970; }
+.webphoto-status.is-wait::before { content: "\f469"; }
+.webphoto-more { margin-top: 14px; }
+.webphoto-more summary { cursor: pointer; color: #2271b1; }
+.webphoto-more[open] summary { margin-bottom: 6px; }
+.webphoto-howto { margin: 8px 0 12px 20px; }
+.webphoto-howto li { margin-bottom: 2px; }
+.webphoto-keyline { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.webphoto-refresh { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
+.webphoto-next p { font-size: 14px; }
+.wp-media-buttons .webphoto-add-button .dashicons { vertical-align: text-top; margin: 0 2px 0 -2px; font-size: 18px; }

@@ -10,18 +10,46 @@ if ( ! defined( 'ABSPATH' ) ) {
 add_action( 'admin_menu', 'webphoto_gallery_admin_menu' );
 add_action( 'admin_init', 'webphoto_gallery_register_settings' );
 add_action( 'admin_post_webphoto_gallery_clear_cache', 'webphoto_gallery_handle_clear_cache' );
+add_action( 'admin_notices', 'webphoto_gallery_setup_notice' );
 
 function webphoto_gallery_admin_menu() {
-	add_options_page(
+	$hook = add_options_page(
 		__( 'WebPhoto Gallery', 'webphoto-gallery' ),
 		__( 'WebPhoto Gallery', 'webphoto-gallery' ),
 		'manage_options',
 		'webphoto-gallery',
 		'webphoto_gallery_settings_page'
 	);
+	add_action( 'admin_print_scripts-' . $hook, 'webphoto_gallery_settings_assets' );
 }
 
-function webphoto_gallery_sanitize_url( $value ) {
+function webphoto_gallery_settings_assets() {
+	wp_enqueue_style( 'webphoto-gallery-admin', WEBPHOTO_GALLERY_URL . 'assets/admin.css', array(), WEBPHOTO_GALLERY_VERSION );
+	wp_enqueue_script( 'webphoto-gallery-settings', WEBPHOTO_GALLERY_URL . 'assets/settings.js', array( 'wp-api-fetch' ), WEBPHOTO_GALLERY_VERSION, true );
+	wp_localize_script(
+		'webphoto-gallery-settings',
+		'webphotoGallerySettings',
+		array(
+			'hasKey'   => '' !== webphoto_gallery_api_key(),
+			'checking' => __( 'Checking…', 'webphoto-gallery' ),
+		)
+	);
+}
+
+/** Nudge admins to finish setup right after activating. */
+function webphoto_gallery_setup_notice() {
+	if ( '' !== webphoto_gallery_public_url() || ! current_user_can( 'manage_options' ) ) {
+		return;
+	}
+	$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+	if ( $screen && in_array( $screen->id, array( 'plugins', 'dashboard' ), true ) ) {
+		echo '<div class="notice notice-info"><p>' . esc_html__( 'WebPhoto Gallery is almost ready.', 'webphoto-gallery' )
+			. ' <a href="' . esc_url( admin_url( 'options-general.php?page=webphoto-gallery' ) ) . '">' . esc_html__( 'Connect it to your WebPhoto server', 'webphoto-gallery' ) . '</a></p></div>';
+	}
+}
+
+/** Normalise a WebPhoto address: add https://, drop a pasted gallery path and trailing slash. */
+function webphoto_gallery_clean_url( $value ) {
 	$value = trim( (string) $value );
 	if ( '' === $value ) {
 		return '';
@@ -30,23 +58,33 @@ function webphoto_gallery_sanitize_url( $value ) {
 		$value = 'https://' . $value;
 	}
 	$value = esc_url_raw( $value, array( 'http', 'https' ) );
-	// Only scheme, host, port and an optional base path; drop anything after /g/ or /s/ if a gallery link was pasted.
-	$value = preg_replace( '~/(g|s|explore)(/.*)?$~', '', $value );
-	webphoto_gallery_clear_cache();
+	$value = preg_replace( '~[?#].*$~', '', $value );
+	$value = preg_replace( '~/(g|s|explore|login|albums|settings)(/.*)?$~', '', $value );
 	return untrailingslashit( $value );
 }
 
+function webphoto_gallery_sanitize_url( $value ) {
+	webphoto_gallery_clear_cache();
+	return webphoto_gallery_clean_url( $value );
+}
+
+/** An empty key field keeps the saved key; "Disconnect" removes it. */
+function webphoto_gallery_sanitize_key( $value ) {
+	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- options.php checks the nonce.
+	if ( ! empty( $_POST['webphoto_gallery_disconnect'] ) ) {
+		return '';
+	}
+	$value = trim( (string) $value );
+	if ( '' === $value ) {
+		return webphoto_gallery_api_key();
+	}
+	return preg_match( '~^wpk_[A-Za-z0-9_-]{10,200}$~', $value ) ? $value : webphoto_gallery_api_key();
+}
+
 function webphoto_gallery_register_settings() {
-	register_setting(
-		'webphoto_gallery',
-		'webphoto_gallery_server',
-		array( 'type' => 'string', 'sanitize_callback' => 'webphoto_gallery_sanitize_url', 'default' => '' )
-	);
-	register_setting(
-		'webphoto_gallery',
-		'webphoto_gallery_internal',
-		array( 'type' => 'string', 'sanitize_callback' => 'webphoto_gallery_sanitize_url', 'default' => '' )
-	);
+	register_setting( 'webphoto_gallery', 'webphoto_gallery_server', array( 'type' => 'string', 'sanitize_callback' => 'webphoto_gallery_sanitize_url', 'default' => '' ) );
+	register_setting( 'webphoto_gallery', 'webphoto_gallery_internal', array( 'type' => 'string', 'sanitize_callback' => 'webphoto_gallery_sanitize_url', 'default' => '' ) );
+	register_setting( 'webphoto_gallery', 'webphoto_gallery_api_key', array( 'type' => 'string', 'sanitize_callback' => 'webphoto_gallery_sanitize_key', 'default' => '' ) );
 	register_setting(
 		'webphoto_gallery',
 		'webphoto_gallery_cache_minutes',
@@ -58,36 +96,6 @@ function webphoto_gallery_register_settings() {
 			},
 		)
 	);
-
-	add_settings_section( 'webphoto_gallery_main', '', '__return_false', 'webphoto-gallery' );
-	add_settings_field( 'webphoto_gallery_server', __( 'WebPhoto address', 'webphoto-gallery' ), 'webphoto_gallery_field_server', 'webphoto-gallery', 'webphoto_gallery_main', array( 'label_for' => 'webphoto_gallery_server' ) );
-	add_settings_field( 'webphoto_gallery_internal', __( 'Address WordPress fetches from (optional)', 'webphoto-gallery' ), 'webphoto_gallery_field_internal', 'webphoto-gallery', 'webphoto_gallery_main', array( 'label_for' => 'webphoto_gallery_internal' ) );
-	add_settings_field( 'webphoto_gallery_cache_minutes', __( 'Cache album data for', 'webphoto-gallery' ), 'webphoto_gallery_field_cache', 'webphoto-gallery', 'webphoto_gallery_main', array( 'label_for' => 'webphoto_gallery_cache_minutes' ) );
-}
-
-function webphoto_gallery_field_server() {
-	printf(
-		'<input type="url" class="regular-text code" id="webphoto_gallery_server" name="webphoto_gallery_server" value="%s" placeholder="https://photos.example.com">',
-		esc_attr( get_option( 'webphoto_gallery_server', '' ) )
-	);
-	echo '<p class="description">' . esc_html__( 'The HTTPS address visitors use to open WebPhoto. Photos load from here, so it must be reachable from the internet.', 'webphoto-gallery' ) . '</p>';
-}
-
-function webphoto_gallery_field_internal() {
-	printf(
-		'<input type="url" class="regular-text code" id="webphoto_gallery_internal" name="webphoto_gallery_internal" value="%s" placeholder="http://192.168.1.10:8181">',
-		esc_attr( get_option( 'webphoto_gallery_internal', '' ) )
-	);
-	echo '<p class="description">' . esc_html__( 'Leave empty unless WordPress runs on the same network as WebPhoto and should fetch album lists directly. Only used by the server, never shown to visitors.', 'webphoto-gallery' ) . '</p>';
-}
-
-function webphoto_gallery_field_cache() {
-	printf(
-		'<input type="number" min="0" max="1440" step="1" class="small-text" id="webphoto_gallery_cache_minutes" name="webphoto_gallery_cache_minutes" value="%d"> %s',
-		(int) get_option( 'webphoto_gallery_cache_minutes', 15 ),
-		esc_html__( 'minutes (0 turns caching off)', 'webphoto-gallery' )
-	);
-	echo '<p class="description">' . esc_html__( 'New photos, removed photos and changed sharing settings show up on your site after this long.', 'webphoto-gallery' ) . '</p>';
 }
 
 function webphoto_gallery_handle_clear_cache() {
@@ -104,71 +112,79 @@ function webphoto_gallery_settings_page() {
 	if ( ! current_user_can( 'manage_options' ) ) {
 		return;
 	}
-	$server = webphoto_gallery_public_url();
+	$server   = webphoto_gallery_public_url();
+	$internal = (string) get_option( 'webphoto_gallery_internal', '' );
+	$key      = webphoto_gallery_api_key();
 	?>
-	<div class="wrap">
+	<div class="wrap webphoto-settings">
 		<h1><?php esc_html_e( 'WebPhoto Gallery', 'webphoto-gallery' ); ?></h1>
 		<?php if ( isset( $_GET['cache-cleared'] ) ) : // phpcs:ignore WordPress.Security.NonceVerification.Recommended ?>
-			<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Cache cleared. Galleries reload from WebPhoto on their next view.', 'webphoto-gallery' ); ?></p></div>
+			<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Done. Galleries reload from WebPhoto on their next view.', 'webphoto-gallery' ); ?></p></div>
 		<?php endif; ?>
 
-		<form method="post" action="options.php">
-			<?php
-			settings_fields( 'webphoto_gallery' );
-			do_settings_sections( 'webphoto-gallery' );
-			submit_button();
-			?>
+		<form method="post" action="options.php" id="webphoto-settings-form">
+			<?php settings_fields( 'webphoto_gallery' ); ?>
+
+			<div class="webphoto-card">
+				<h2><span class="webphoto-step">1</span><?php esc_html_e( 'Your WebPhoto address', 'webphoto-gallery' ); ?></h2>
+				<p class="description"><?php esc_html_e( 'The address you type in your browser to open WebPhoto.', 'webphoto-gallery' ); ?></p>
+				<input type="url" class="regular-text code webphoto-wide" id="webphoto_gallery_server" name="webphoto_gallery_server" value="<?php echo esc_attr( $server ); ?>" placeholder="https://photos.example.com" autocomplete="off">
+				<p class="webphoto-status" id="webphoto-status-server" aria-live="polite"></p>
+				<p class="webphoto-status" id="webphoto-status-images" aria-live="polite"></p>
+
+				<details class="webphoto-more" <?php echo '' !== $internal ? 'open' : ''; ?>>
+					<summary><?php esc_html_e( 'WordPress is on the same network as WebPhoto', 'webphoto-gallery' ); ?></summary>
+					<p class="description"><?php esc_html_e( 'Optional. If WordPress can’t reach the address above from inside your network, give the local address here (for example http://192.168.1.10:8181). Visitors never see it.', 'webphoto-gallery' ); ?></p>
+					<input type="url" class="regular-text code webphoto-wide" id="webphoto_gallery_internal" name="webphoto_gallery_internal" value="<?php echo esc_attr( $internal ); ?>" placeholder="http://192.168.1.10:8181" autocomplete="off">
+				</details>
+			</div>
+
+			<div class="webphoto-card">
+				<h2><span class="webphoto-step">2</span><?php esc_html_e( 'See your link-shared albums too', 'webphoto-gallery' ); ?> <span class="webphoto-optional"><?php esc_html_e( 'optional', 'webphoto-gallery' ); ?></span></h2>
+				<p class="description"><?php esc_html_e( 'Public galleries always appear in the picker. To also pick albums you’ve shared by link, connect your WebPhoto account:', 'webphoto-gallery' ); ?></p>
+				<ol class="webphoto-howto">
+					<li><?php esc_html_e( 'In WebPhoto, open Settings → API keys → New API key.', 'webphoto-gallery' ); ?></li>
+					<li><?php esc_html_e( 'Name it “WordPress” and choose Read only.', 'webphoto-gallery' ); ?></li>
+					<li><?php esc_html_e( 'Copy the key and paste it here.', 'webphoto-gallery' ); ?></li>
+				</ol>
+				<?php if ( '' !== $key ) : ?>
+					<p class="webphoto-keyline">
+						<?php
+						/* translators: %s: last characters of the saved key */
+						echo esc_html( sprintf( __( 'A key ending in …%s is saved.', 'webphoto-gallery' ), substr( $key, -4 ) ) );
+						?>
+						<label><input type="checkbox" name="webphoto_gallery_disconnect" value="1" id="webphoto_gallery_disconnect"> <?php esc_html_e( 'Disconnect', 'webphoto-gallery' ); ?></label>
+					</p>
+				<?php endif; ?>
+				<input type="password" class="regular-text code webphoto-wide" id="webphoto_gallery_api_key" name="webphoto_gallery_api_key" value="" placeholder="<?php echo '' !== $key ? esc_attr__( 'Paste a new key to replace it', 'webphoto-gallery' ) : 'wpk_…'; ?>" autocomplete="new-password" spellcheck="false">
+				<p class="webphoto-status" id="webphoto-status-account" aria-live="polite"></p>
+				<p class="description"><?php esc_html_e( 'The key stays on this server. Only link-shared albums without a password are offered; private albums are never shown.', 'webphoto-gallery' ); ?></p>
+			</div>
+
+			<div class="webphoto-card">
+				<h2><span class="webphoto-step">3</span><?php esc_html_e( 'Keeping up to date', 'webphoto-gallery' ); ?></h2>
+				<p class="description"><?php esc_html_e( 'Galleries on your site update by themselves when you add or remove photos in WebPhoto. To keep pages fast, WordPress checks for changes every', 'webphoto-gallery' ); ?>
+					<input type="number" min="0" max="1440" step="1" class="small-text" id="webphoto_gallery_cache_minutes" name="webphoto_gallery_cache_minutes" value="<?php echo (int) get_option( 'webphoto_gallery_cache_minutes', 15 ); ?>">
+					<?php esc_html_e( 'minutes.', 'webphoto-gallery' ); ?>
+				</p>
+			</div>
+
+			<?php submit_button( __( 'Save', 'webphoto-gallery' ) ); ?>
 		</form>
 
 		<?php if ( '' !== $server ) : ?>
-			<h2><?php esc_html_e( 'Connection', 'webphoto-gallery' ); ?></h2>
-			<?php
-			$res = webphoto_gallery_get( '/explore' );
-			if ( $res['error'] ) {
-				echo '<div class="notice notice-error inline"><p>' . esc_html( $res['error'] ) . '</p></div>';
-			} else {
-				$albums = isset( $res['body']['albums'] ) ? (array) $res['body']['albums'] : array();
-				echo '<p>' . esc_html(
-					sprintf(
-						/* translators: %d: number of public galleries */
-						_n( 'Connected. WebPhoto has %d public gallery:', 'Connected. WebPhoto has %d public galleries:', count( $albums ), 'webphoto-gallery' ),
-						count( $albums )
-					)
-				) . '</p>';
-				if ( $albums ) {
-					echo '<table class="widefat striped" style="max-width:48rem"><thead><tr><th>' . esc_html__( 'Gallery', 'webphoto-gallery' ) . '</th><th>' . esc_html__( 'Shortcode', 'webphoto-gallery' ) . '</th></tr></thead><tbody>';
-					foreach ( $albums as $a ) {
-						$slug = isset( $a['slug'] ) ? (string) $a['slug'] : '';
-						echo '<tr><td>' . esc_html( isset( $a['title'] ) ? $a['title'] : '' );
-						if ( ! empty( $a['locked'] ) ) {
-							echo ' <em>(' . esc_html__( 'password protected, can\'t be embedded', 'webphoto-gallery' ) . ')</em>';
-						}
-						echo '</td><td>';
-						if ( '' !== $slug && empty( $a['locked'] ) ) {
-							echo '<code>[webphoto gallery="' . esc_html( $slug ) . '"]</code>';
-						}
-						echo '</td></tr>';
-					}
-					echo '</tbody></table>';
-				}
-			}
-			?>
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-top:1em">
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="webphoto-refresh">
 				<input type="hidden" name="action" value="webphoto_gallery_clear_cache">
 				<?php wp_nonce_field( 'webphoto_gallery_clear_cache' ); ?>
-				<?php submit_button( __( 'Clear cache', 'webphoto-gallery' ), 'secondary', 'submit', false ); ?>
+				<?php submit_button( __( 'Refresh all galleries now', 'webphoto-gallery' ), 'secondary', 'submit', false ); ?>
+				<span class="description"><?php esc_html_e( 'Shows changes from WebPhoto straight away instead of waiting.', 'webphoto-gallery' ); ?></span>
 			</form>
-		<?php endif; ?>
 
-		<h2><?php esc_html_e( 'How to use', 'webphoto-gallery' ); ?></h2>
-		<p><?php esc_html_e( 'Add the “WebPhoto Gallery” block, or a shortcode:', 'webphoto-gallery' ); ?></p>
-		<ul style="list-style:disc;padding-left:2em">
-			<li><code>[webphoto gallery="summer-trip"]</code> — <?php esc_html_e( 'a public gallery (the name after /g/ in its link)', 'webphoto-gallery' ); ?></li>
-			<li><code>[webphoto gallery="https://photos.example.com/s/…"]</code> — <?php esc_html_e( 'an album shared by link', 'webphoto-gallery' ); ?></li>
-			<li><code>[webphoto gallery="summer-trip" columns="3" layout="masonry" limit="12" link="lightbox"]</code></li>
-			<li><code>[webphoto_galleries columns="3"]</code> — <?php esc_html_e( 'all public galleries as cards that link to WebPhoto', 'webphoto-gallery' ); ?></li>
-		</ul>
-		<p><?php esc_html_e( 'Each album\'s sharing settings in WebPhoto decide what is shown: dates, captions, file names and the download button. Password-protected albums are never embedded; visitors get a link to open them on WebPhoto.', 'webphoto-gallery' ); ?></p>
+			<div class="webphoto-card webphoto-next">
+				<h2><?php esc_html_e( 'Adding photos to a page', 'webphoto-gallery' ); ?></h2>
+				<p><?php esc_html_e( 'In the block editor, add the “WebPhoto Gallery” block and click “Choose from WebPhoto”. In the classic editor, click the “Add WebPhoto” button above the text box. Pick an album, or just the photos you want, and you’re done.', 'webphoto-gallery' ); ?></p>
+			</div>
+		<?php endif; ?>
 	</div>
 	<?php
 }

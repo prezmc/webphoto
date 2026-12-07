@@ -13,4 +13,5 @@ foreach ( (array) get_option( 'webphoto_gallery_cache_keys', array() ) as $webph
 delete_option( 'webphoto_gallery_cache_keys' );
 delete_option( 'webphoto_gallery_server' );
 delete_option( 'webphoto_gallery_internal' );
+delete_option( 'webphoto_gallery_api_key' );
 delete_option( 'webphoto_gallery_cache_minutes' );
