@@ -196,7 +196,7 @@ r.post('/takeout', (req, res) => {
     const job = startTakeout({
       relPath: String(b.path || '').replace(/^\/+/, ''), ownerId,
       includeEdited: !!b.includeEdited, includeLiveVideos: b.includeLiveVideos !== false,
-      tzOffset: Number.isFinite(+b.tzOffset) ? +b.tzOffset : 0, startedBy: req.user.id,
+      tzOffset: Number.isFinite(+b.tzOffset) ? Math.max(-1440, Math.min(1440, +b.tzOffset)) : 0, startedBy: req.user.id,
     });
     audit(req, 'takeout_started', job.path);
     res.json({ job });
@@ -231,15 +231,17 @@ r.post('/takeout/item', requireWritable, takeoutUpload.single('file'), async (re
     const owner = takeoutOwner(m.ownerId, req);
     const name = path.basename(String(m.name || req.file?.originalname || 'photo')).slice(0, 200);
     const sc = m.sidecar && typeof m.sidecar === 'object' ? m.sidecar : null;
+    // Dates from 1826 (the first photograph) to 2200, as ms; anything else is ignored.
+    const when = (v) => { const t = num(v); return t != null && t >= -4575744000000 && t <= 7258118400000 ? t : null; };
     const sidecar = sc && {
-      title: str(sc.title, 300) || name, takenAt: num(sc.takenAt), lat: num(sc.lat), lng: num(sc.lng),
+      title: str(sc.title, 300) || name, takenAt: when(sc.takenAt), lat: num(sc.lat), lng: num(sc.lng),
       description: str(sc.description, 2000), favorite: sc.favorite === true, archived: sc.archived === true, trashed: false,
     };
     const album = m.album && str(m.album.title, 120) ? { title: str(m.album.title, 120), description: str(m.album.description, 2000) } : null;
     if (!m.source) throw httpError(400, 'Missing source');
     const r2 = await importItem({
       owner, source: uploadSource(m.source), sameAs: m.sameAs ? uploadSource(m.sameAs) : null,
-      name, size: req.file?.size, sidecar, album, tzOffset: num(m.tzOffset) || 0,
+      name, size: req.file?.size, sidecar, album, tzOffset: Math.max(-1440, Math.min(1440, num(m.tzOffset) || 0)),
       getFile: async () => req.file?.path || null,
     });
     res.json(r2);

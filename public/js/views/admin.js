@@ -334,6 +334,9 @@ export async function adminView(ctx) {
     const n = s.network;
     const p = n.proxy;
     const proxyWarn = !!p.detected && p.source !== 'env' && !(p.trusted || []).length;
+    // One-click trust only for the proxy this page itself came through: anyone who can reach
+    // the app's port directly can make their own address show up as "detected", but not this.
+    const viaProxy = p.source !== 'env' && n.forwardedFor && n.peer && n.yourIp === n.peer ? n.peer : null;
     const policy = h('section.card',
       h('div.head', h('div.ico', icon('shield')), h('div.grow', h('h3', 'Require two-step verification'),
         h('p', 'Everyone must use an authenticator app or a passkey. People without one are asked to set it up when they next sign in, and can do nothing else until they have.'))),
@@ -373,14 +376,18 @@ export async function adminView(ctx) {
     if (p.source === 'env') {
       proxyControls = h('p.muted.small', { style: { marginBottom: 0 } }, 'Set by TRUST_PROXY in the environment. Remove it there to manage this here.');
     } else {
-      const field = h('input.input', { value: p.trusted.join(', ') || p.detected?.ip || '', placeholder: 'e.g. 172.18.0.5 or 172.18.0.0/16' });
+      const field = h('input.input', { value: p.trusted.join(', ') || viaProxy || '', placeholder: 'e.g. 172.18.0.5 or 172.18.0.0/16' });
+      const otherSource = proxyWarn && p.detected.ip !== viaProxy;
       proxyControls = h('div', { style: { marginTop: '10px' } },
-        proxyWarn ? h('div.banner', { style: { margin: '0 0 10px' } }, icon('shield'),
-          h('span', `Requests come through a proxy at ${p.detected.ip}${p.detected.proto ? ` (${p.detected.proto})` : ''} that isn’t trusted, so every visitor looks like the proxy and shares one rate limit, and HTTPS visits aren’t recognised. If that’s your reverse proxy (e.g. Nginx Proxy Manager), trust it.`)) : null,
+        viaProxy && !p.trusted.length ? h('div.banner', { style: { margin: '0 0 10px' } }, icon('shield'),
+          h('span', `You opened this page through a proxy at ${viaProxy} that isn’t trusted, so every visitor looks like the proxy and shares one rate limit, and HTTPS visits aren’t recognised. If that’s your reverse proxy (e.g. Nginx Proxy Manager), trust it.`)) : null,
+        otherSource ? h('div.banner', { style: { margin: '0 0 10px' } }, icon('shield'),
+          h('span', `Requests with proxy headers arrived from ${p.detected.ip}. To trust your proxy, open this page through it (your HTTPS address) and trust it from there. `
+            + `If ${p.detected.ip} isn’t your proxy, something is reaching the app’s port directly: close that port to the outside before trusting any proxy.`)) : null,
         h('div.field', h('label', 'Trusted proxies'), field),
         h('p.muted.small', 'Only the proxy’s own address. If its address can change (a Docker container), enter its network, e.g. 172.18.0.0/16. Don’t trust a proxy if the app’s port is also reachable directly from outside: anyone could then fake their IP.'),
         h('div.row', { style: { gap: '8px' } },
-          proxyWarn ? h('button.btn.primary.sm', { onClick: () => saveProxy(p.detected.ip) }, icon('check'), `Trust ${p.detected.ip}`) : null,
+          viaProxy && !p.trusted.length ? h('button.btn.primary.sm', { onClick: () => saveProxy(viaProxy) }, icon('check'), `Trust ${viaProxy}`) : null,
           h('button.btn.sm', { onClick: () => saveProxy(field.value) }, 'Save'),
           p.trusted.length ? h('button.btn.sm', { onClick: () => saveProxy('') }, 'Stop trusting') : null));
     }
