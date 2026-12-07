@@ -237,9 +237,9 @@ export function openViewer(opts) {
 
     let desc = null;
     if (owner) {
-      desc = h('textarea.input', { placeholder: 'Add a description', value: d.description || '' });
+      desc = h('textarea.input', { placeholder: 'Add a caption', value: d.description || '' });
       desc.addEventListener('change', async () => {
-        try { const r = await patch(`/api/photos/${p.id}`, { description: desc.value }); d.description = r.photo.description; toast('Description saved'); } catch (e) { toastError(e); }
+        try { const r = await patch(`/api/photos/${p.id}`, { description: desc.value }); d.description = r.photo.description; toast('Caption saved'); } catch (e) { toastError(e); }
       });
       desc.addEventListener('keydown', (e) => e.stopPropagation());
     } else if (d.description) desc = h('p', d.description);
