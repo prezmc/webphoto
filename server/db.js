@@ -193,6 +193,8 @@ addColumn('sessions', 'unlocked_until', 'INTEGER');
 addColumn('users', 'lock_pin_hash', 'TEXT');
 // Readable URL name for public galleries (/g/<slug>); NULL unless the album is public.
 addColumn('albums', 'slug', 'TEXT');
+// Which photo details public/link viewers see (JSON; NULL = defaults).
+addColumn('albums', 'share_meta', 'TEXT');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_slug ON albums(slug) WHERE slug IS NOT NULL');
 db.exec('CREATE INDEX IF NOT EXISTS idx_photos_gps ON photos(owner_id, gps_lat) WHERE gps_lat IS NOT NULL');
 

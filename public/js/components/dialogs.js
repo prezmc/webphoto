@@ -117,6 +117,22 @@ export async function shareAlbumDialog(album, { onChange } = {}) {
     ['link', 'link', 'Anyone with the link', 'Not listed; viewable by anyone who has the link'],
     ['public', 'globe', 'Public gallery', 'Listed on the home page for everyone, with a readable link'],
   ];
+  const META = [
+    ['date', 'Date taken', 'When each photo was taken, and the album’s date range'],
+    ['caption', 'Captions', 'Descriptions you’ve added to photos'],
+    ['filename', 'File names', 'Otherwise photos are shown and downloaded as photo-001.jpg …'],
+    ['camera', 'Camera & settings', 'Camera, lens, aperture, shutter speed, ISO'],
+    ['location', 'Location', 'GPS coordinates, with a link to a map'],
+  ];
+  const metaSection = () => {
+    const m = album.shareMeta || {};
+    return h('div.stack',
+      h('div.label', 'Details shown to viewers'),
+      ...META.map(([k, label, sub]) => h('div.row', h('div.grow', h('b', label), h('div.muted.small', sub)),
+        switchEl(!!m[k], (v) => put(`/api/albums/${album.id}/sharing`, { shareMeta: { [k]: v } })
+          .then((r) => { Object.assign(album, r.album); onChange?.(album); }).catch(toastError)))),
+      album.allowDownload ? h('div.muted.small', 'Downloads (and videos) are the original files, which keep everything the camera embedded in them, including location if it was recorded. Photos viewed on the page never include it.') : null);
+  };
   const draw = () => {
     const opts = VIS.map(([k, ic, label, sub]) => h('div.option', {
       class: state.visibility === k ? 'on' : '',
@@ -136,6 +152,7 @@ export async function shareAlbumDialog(album, { onChange } = {}) {
         switchEl(state.allowDownload, (v) => { state.allowDownload = v; save().catch(toastError); })),
       h('div.row', h('div.grow', h('b', 'Link expires'), h('div.muted.small', 'Leave empty to never expire')),
         h('input.input', { type: 'date', value: state.expires, style: { width: '170px' }, onChange: (e) => { state.expires = e.target.value; save().catch(toastError); } })),
+      metaSection(),
       h('button.btn.sm.ghost', { style: { alignSelf: 'flex-start' }, onClick: () => save({ regenerate: true }).then(() => toast('New link created — the old link no longer works')).catch(toastError) }, icon('refresh'), 'Reset link'),
     ) : null;
 

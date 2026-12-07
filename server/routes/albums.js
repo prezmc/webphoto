@@ -58,9 +58,20 @@ export function albumJson(a, role) {
       hasPassword: !!a.share_password_hash,
       expiresAt: a.share_expires_at,
       allowDownload: !!a.allow_download,
+      shareMeta: shareMeta(a),
       memberCount: db.prepare('SELECT COUNT(*) AS n FROM album_members WHERE album_id = ?').get(a.id).n,
     });
   }
+  return out;
+}
+
+/** Photo details shown to people viewing a shared or public album. */
+export const SHARE_META_DEFAULTS = { date: true, caption: true, filename: false, camera: false, location: false };
+export function shareMeta(a) {
+  let v = {};
+  try { v = a.share_meta ? JSON.parse(a.share_meta) : {}; } catch {}
+  const out = {};
+  for (const k of Object.keys(SHARE_META_DEFAULTS)) out[k] = typeof v[k] === 'boolean' ? v[k] : SHARE_META_DEFAULTS[k];
   return out;
 }
 
@@ -202,9 +213,15 @@ r.put('/:id/sharing', async (req, res) => {
   }
   const expires = 'expiresAt' in b ? (b.expiresAt ? +b.expiresAt : null) : album.share_expires_at;
   const allowDownload = 'allowDownload' in b ? (b.allowDownload ? 1 : 0) : album.allow_download;
+  let meta = album.share_meta;
+  if (b.shareMeta && typeof b.shareMeta === 'object') {
+    const m = shareMeta(album);
+    for (const k of Object.keys(SHARE_META_DEFAULTS)) if (typeof b.shareMeta[k] === 'boolean') m[k] = b.shareMeta[k];
+    meta = JSON.stringify(m);
+  }
 
-  db.prepare(`UPDATE albums SET visibility = ?, share_token = ?, share_password_hash = ?, share_expires_at = ?, allow_download = ?, updated_at = ? WHERE id = ?`)
-    .run(visibility, token, pwHash, expires, allowDownload, now(), album.id);
+  db.prepare(`UPDATE albums SET visibility = ?, share_token = ?, share_password_hash = ?, share_expires_at = ?, allow_download = ?, share_meta = ?, updated_at = ? WHERE id = ?`)
+    .run(visibility, token, pwHash, expires, allowDownload, meta, now(), album.id);
   syncSlug(album.id);
   audit(req, 'album_sharing', `${album.title}: ${visibility}${pwHash ? ' (password)' : ''}`);
   res.json({ album: albumJson(loadAlbumRow(album.id), 'owner') });

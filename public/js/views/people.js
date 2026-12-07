@@ -27,10 +27,23 @@ export async function peopleView(ctx) {
       h('p', showHidden ? 'People you hide appear here.' : st.ready ? 'When the same face appears in two or more photos, it shows up here.' : `Face models are loading${st.error ? `: ${st.error}` : '…'}`)));
     return;
   }
-  wrap.append(progress, h('div.people-grid', list.map((pe) => h('a.person', { href: `/people/${pe.id}`, 'data-link': '' },
+  // One-click hide (or show again) for faces you don't care about.
+  const toggleHidden = async (e, pe, card) => {
+    e.preventDefault(); e.stopPropagation();
+    try {
+      await patch(`/api/people/${pe.id}`, { hidden: !pe.hidden });
+      card.remove();
+      toast(pe.hidden ? 'Shown in People' : 'Hidden — find it under Hidden');
+    } catch (x) { toastError(x); }
+  };
+  wrap.append(progress, h('div.people-grid', list.map((pe) => {
+    const card = h('a.person', { href: `/people/${pe.id}`, 'data-link': '' },
+    h('button.person-hide', { title: pe.hidden ? 'Show in People' : 'Hide from People', onClick: (e) => toggleHidden(e, pe, card) }, icon(pe.hidden ? 'eye' : 'eyeoff')),
     h('div.face', h('img', { src: faceUrl(pe), alt: '', loading: 'lazy' })),
     h('div.pname', pe.name || h('span.muted', 'Add a name')),
-    h('div.pcount', plural(pe.count, 'item'))))));
+    h('div.pcount', plural(pe.count, 'item')));
+    return card;
+  })));
 }
 
 export async function personView(ctx, id) {

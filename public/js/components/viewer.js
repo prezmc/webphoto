@@ -221,13 +221,15 @@ export function openViewer(opts) {
     const owner = d.isOwner && mode !== 'public';
     const rows = [];
     const row = (ic, t, s) => rows.push(h('div.irow', icon(ic), h('div', h('div.t', t), s ? h('div.s', s) : null)));
-    row('calendar', longDate(d.takenAt), timeOf(d.takenAt));
-    row(d.type === 'video' ? 'video' : 'image', d.filename, [`${d.width} × ${d.height}`, d.type === 'video' ? duration(d.duration) : `${((d.width * d.height) / 1e6).toFixed(1)} MP`, bytes(d.size), d.videoCodec ? d.videoCodec.toUpperCase() : null, d.edited ? 'Edited' : null].filter(Boolean).join(' · '));
+    if (d.takenAt) row('calendar', longDate(d.takenAt), timeOf(d.takenAt));
+    row(d.type === 'video' ? 'video' : 'image', d.filename || (d.type === 'video' ? 'Video' : 'Photo'), [`${d.width} × ${d.height}`, d.type === 'video' ? duration(d.duration) : `${((d.width * d.height) / 1e6).toFixed(1)} MP`, bytes(d.size), d.videoCodec ? d.videoCodec.toUpperCase() : null, d.edited ? 'Edited' : null].filter(Boolean).join(' · '));
     if (d.camera) row('camera', d.camera, [d.aperture && `ƒ/${d.aperture}`, d.exposure, d.focalLength && `${Math.round(d.focalLength)} mm`, d.iso && `ISO ${d.iso}`].filter(Boolean).join(' · ') || d.lens);
     if (d.lens && d.camera) rows.at(-1).querySelector('.s')?.after(h('div.s', d.lens));
     if (d.gps) {
       row('pin', `${d.gps.lat.toFixed(5)}, ${d.gps.lng.toFixed(5)}`, '');
-      rows.at(-1).querySelector('.t').after(h('a.s', { href: `/map?lat=${d.gps.lat}&lng=${d.gps.lng}`, 'data-link': '' }, 'Show on map'));
+      rows.at(-1).querySelector('.t').after(mode === 'public'
+        ? h('a.s', { href: `https://www.openstreetmap.org/?mlat=${d.gps.lat}&mlon=${d.gps.lng}#map=15/${d.gps.lat}/${d.gps.lng}`, target: '_blank', rel: 'noopener noreferrer' }, 'Show on map')
+        : h('a.s', { href: `/map?lat=${d.gps.lat}&lng=${d.gps.lng}`, 'data-link': '' }, 'Show on map'));
     }
     if (d.ownerName && !d.isOwner) row('user', `Shared by ${d.ownerName}`);
     if (d.uploadedAt) row('upload', 'Uploaded', realDate(d.uploadedAt));

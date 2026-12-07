@@ -5,7 +5,8 @@ import { config } from '../config.js';
 import { db, now, httpError } from '../db.js';
 import { hmac, safeEqual, verifyPassword } from '../auth.js';
 import { photoSummary, photoDetails, sendDerivative, sendOriginal, sendZip, sendVideo } from '../library.js';
-import { albumJson } from './albums.js';
+import { albumJson, shareMeta } from './albums.js';
+import path from 'node:path';
 
 const r = Router();
 const unlockLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many attempts. Try again later.' } });
@@ -41,8 +42,30 @@ function sharedPhoto(a, id) {
 }
 const publicAlbum = (a) => {
   const j = albumJson(a, 'viewer');
-  return { ...j, allowDownload: !!a.allow_download, token: a.share_token };
+  const m = shareMeta(a);
+  if (!m.date) { j.firstAt = null; j.lastAt = null; }
+  return { ...j, allowDownload: !!a.allow_download, token: a.share_token, shareMeta: m };
 };
+
+/** What a viewer of a shared album may see about a photo, per the album's settings. */
+function publicPhoto(a, p, { details = false } = {}) {
+  const m = shareMeta(a);
+  const s = photoSummary(p);
+  const out = {
+    id: s.id, version: s.version, width: s.width, height: s.height, edited: s.edited, type: s.type, duration: s.duration,
+    takenAt: m.date ? s.takenAt : null,
+    filename: m.filename ? s.filename : null,
+  };
+  if (!details) return out;
+  const d = photoDetails(p, { publicView: true });
+  Object.assign(out, { mime: d.mime, size: d.size, webPlayable: d.webPlayable, description: m.caption ? d.description : null });
+  if (m.camera) Object.assign(out, { camera: d.camera, lens: d.lens, iso: d.iso, exposure: d.exposure, aperture: d.aperture, focalLength: d.focalLength, videoCodec: d.videoCodec });
+  if (m.location && p.gps_lat != null && p.gps_lng != null) out.gps = { lat: p.gps_lat, lng: p.gps_lng };
+  return out;
+}
+/** File name used for downloads: the real one, or a neutral one when file names are hidden. */
+const downloadName = (a, p, i) => (shareMeta(a).filename ? p.filename
+  : `photo-${String(i ?? p.id).padStart(i == null ? 0 : 3, '0')}${path.extname(p.filename || '').toLowerCase()}`);
 
 r.get('/explore', (_req, res) => {
   const rows = db.prepare(`SELECT ${ALBUM_COLS} FROM albums a JOIN users u ON u.id = a.owner_id
@@ -67,7 +90,7 @@ r.get('/albums/:token', (req, res) => {
   if (!isUnlocked(req, a)) return res.status(401).json({ error: 'Password required', needPassword: true, title: a.title, ownerName: a.owner_name });
   const photos = db.prepare(`SELECT p.* FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
     WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY p.taken_at ASC, p.id ASC`).all(a.id);
-  res.json({ album: publicAlbum(a), photos: photos.map(photoSummary) });
+  res.json({ album: publicAlbum(a), photos: photos.map((p) => publicPhoto(a, p)) });
 });
 
 r.post('/albums/:token/unlock', unlockLimiter, async (req, res) => {
@@ -83,7 +106,7 @@ r.post('/albums/:token/unlock', unlockLimiter, async (req, res) => {
 r.get('/albums/:token/photos/:id', (req, res) => {
   const a = loadShare(req.params.token);
   requireUnlocked(req, a);
-  res.json({ photo: photoDetails(sharedPhoto(a, req.params.id), { publicView: true }) });
+  res.json({ photo: publicPhoto(a, sharedPhoto(a, req.params.id), { details: true }) });
 });
 
 r.get('/albums/:token/photos/:id/img/:variant', async (req, res) => {
@@ -104,7 +127,8 @@ r.get('/albums/:token/photos/:id/original', async (req, res) => {
   const a = loadShare(req.params.token);
   requireUnlocked(req, a);
   if (!a.allow_download) throw httpError(403, 'Downloads are disabled for this album');
-  await sendOriginal(res, sharedPhoto(a, req.params.id));
+  const p = sharedPhoto(a, req.params.id);
+  await sendOriginal(res, { ...p, filename: downloadName(a, p) });
 });
 
 r.get('/albums/:token/zip', async (req, res) => {
@@ -112,8 +136,8 @@ r.get('/albums/:token/zip', async (req, res) => {
   requireUnlocked(req, a);
   if (!a.allow_download) throw httpError(403, 'Downloads are disabled for this album');
   const photos = db.prepare(`SELECT p.* FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
-    WHERE ap.album_id = ? AND p.deleted_at IS NULL ORDER BY p.taken_at`).all(a.id);
-  await sendZip(res, photos, `${a.title}.zip`);
+    WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY p.taken_at ASC, p.id ASC`).all(a.id);
+  await sendZip(res, photos.map((p, i) => ({ ...p, filename: downloadName(a, p, i + 1) })), `${a.title}.zip`);
 });
 
 export default r;
