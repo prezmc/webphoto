@@ -8,6 +8,8 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import sharp from 'sharp';
 import decodeHeic from 'heic-decode';
@@ -47,6 +49,7 @@ export const tools = {
   ffmpeg: hasTool(process.env.FFMPEG_PATH || 'ffmpeg'),
   ffprobe: hasTool(process.env.FFPROBE_PATH || 'ffprobe'),
   dcraw: hasTool('dcraw', '-v'),
+  heifConvert: hasTool('heif-convert', '--version'),
 };
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
@@ -71,10 +74,42 @@ function run(cmd, args, { timeout = 120000, maxBytes = 200 * 1024 * 1024 } = {})
 const toJpeg = (img) => img.jpeg({ quality: 92, mozjpeg: false, chromaSubsampling: '4:4:4' }).toBuffer();
 
 // ---- HEIC -----------------------------------------------------------------
+/** HEIF/HEIC/AVIF files are ISO media files: "ftyp" at byte 4. */
+const isIsoMedia = (head) => head.length >= 12 && head.toString('latin1', 4, 8) === 'ftyp';
+export async function looksLikeHeif(file) {
+  const fh = await fsp.open(file, 'r');
+  // AVIF shares the container but sharp reads it natively.
+  try { const b = Buffer.alloc(12); await fh.read(b, 0, 12, 0); return isIsoMedia(b) && !b.toString('latin1', 8, 12).startsWith('avi'); } finally { await fh.close(); }
+}
+
 export async function decodeHeicFile(file) {
-  const { width, height, data } = await decodeHeic({ buffer: await fsp.readFile(file) });
-  // libheif already applies the stored rotation, so the result is display-oriented.
-  return toJpeg(sharp(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { raw: { width, height, channels: 4 } }).removeAlpha());
+  const buf = await fsp.readFile(file);
+  // Some ".heic" files are really JPEG or PNG (saved or renamed by other apps): sharp reads those.
+  if (!isIsoMedia(buf)) return toJpeg(sharp(buf).rotate());
+  try {
+    const { width, height, data } = await decodeHeic({ buffer: buf });
+    // libheif already applies the stored rotation, so the result is display-oriented.
+    return toJpeg(sharp(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { raw: { width, height, channels: 4 } }).removeAlpha());
+  } catch (e) {
+    // The WebAssembly decoder can't do every HEIC (very large or unusual ones);
+    // the native libheif tool, when installed, usually can.
+    if (!tools.heifConvert) throw e;
+    console.warn(`[heic] ${path.basename(file)}: ${e.message || e}; trying heif-convert`);
+    return heifConvert(file);
+  }
+}
+
+export async function heifConvert(file) {
+  const base = path.join(os.tmpdir(), `heic-${crypto.randomBytes(6).toString('hex')}`);
+  try {
+    await run('heif-convert', ['-q', '92', file, `${base}.jpg`], { timeout: 180000 });
+    // With several top-level images it writes base-1.jpg, base-2.jpg, …; the first is the primary.
+    const out = await fsp.readFile(`${base}.jpg`).catch(() => fsp.readFile(`${base}-1.jpg`));
+    return toJpeg(sharp(out));
+  } finally {
+    const dir = path.dirname(base), stem = path.basename(base);
+    for (const f of await fsp.readdir(dir).catch(() => [])) if (f.startsWith(stem)) await fsp.unlink(path.join(dir, f)).catch(() => {});
+  }
 }
 
 // ---- RAW ------------------------------------------------------------------

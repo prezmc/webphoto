@@ -6,7 +6,7 @@ import { db, now, newId, httpError } from './db.js';
 import { storeOriginal, resolveSafe } from './storage.js';
 import { readMetadata, render, VARIANTS } from './imaging.js';
 import { primeDerivative, primeSource, decodeSource, renderQueue } from './cache.js';
-import { mediaKind, probeVideo, videoMime, tools } from './media.js';
+import { mediaKind, probeVideo, videoMime, tools, looksLikeHeif } from './media.js';
 import { hashFile } from './library.js';
 import { nudgeIndexer } from './smart.js';
 import { prewarm } from './prewarm.js';
@@ -20,8 +20,10 @@ export class UnsupportedMedia extends Error {}
 
 /** Read metadata and produce the decoded source (if needed) + thumbnail for a local file. */
 export async function analyse(file, name) {
-  const kind = mediaKind(name);
+  let kind = mediaKind(name);
   if (!kind) throw new UnsupportedMedia('Not a supported photo or video file');
+  // An iPhone photo saved with a .jpg name is still HEIC inside: decode it as one.
+  if (kind === 'image' && await looksLikeHeif(file).catch(() => false)) kind = 'heic';
   let meta, source = null;
   if (kind === 'video') {
     if (!tools.ffprobe || !tools.ffmpeg) throw new UnsupportedMedia('Video support needs ffmpeg, which is not installed on this server');

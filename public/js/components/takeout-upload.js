@@ -254,6 +254,16 @@ function createPanel() {
         if (r.albumCreated) state.albumsCreated++;
       };
       const meta = (m) => ({ ownerId: opt.ownerId, source: m.source, hash: m.hash, name: m.name, sidecar: m.sidecar, album: m.album, tzOffset });
+      // Network blips, a restarting server and a busy proxy are retried; real errors are not.
+      const transient = (e) => !e.status || e.status >= 500 || e.status === 429;
+      async function retrying(fn) {
+        for (let attempt = 0; ; attempt++) {
+          try { return await fn(); } catch (e) {
+            if (attempt >= 4 || stop || !transient(e)) throw e;
+            await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
+          }
+        }
+      }
       async function upload(m) {
         for (let attempt = 0; ; attempt++) {
           let sent = 0; // this file's bytes counted so far (uploads run in parallel)
@@ -267,9 +277,8 @@ function createPanel() {
             return r;
           } catch (e) {
             count(0);
-            // Network blips and a busy server are retried; real errors are not.
-            if (attempt >= 3 || stop || (e.status && e.status < 500 && e.status !== 429)) throw e;
-            await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+            if (attempt >= 4 || stop || !transient(e)) throw e;
+            await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
           }
         }
       }
@@ -292,7 +301,7 @@ function createPanel() {
         const form = new FormData();
         form.append('meta', JSON.stringify(meta(m)));
         try {
-          const r = await sendItem(form);
+          const r = await retrying(() => sendItem(form));
           // Linked to identical bytes: an album copy of a file sent this run, or already in the library.
           return r.status === 'linked' && !m.copy ? { ...r, status: 'duplicate' } : r;
         } catch (e) {

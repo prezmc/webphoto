@@ -14,10 +14,11 @@ RUN npm ci --omit=dev --no-audit --no-fund && build-sharp.sh
 FROM node:22-bookworm-slim
 # cifs-utils: optional in-container SMB mount (see docker-compose.smb-direct.yml)
 # tini: proper signal handling / zombie reaping
-# ffmpeg: video posters, metadata and H.264 conversion; dcraw: full RAW decoding
+# ffmpeg: video posters, metadata and H.264 conversion; dcraw: full RAW decoding;
+# libheif-examples: heif-convert, for HEIC photos the built-in decoder can't read
 # plus, on x86-64, the runtime libraries of the libvips built above
 COPY --from=deps /opt/vips /opt/vips
-RUN apt-get update && apt-get install -y --no-install-recommends cifs-utils tini ffmpeg dcraw \
+RUN apt-get update && apt-get install -y --no-install-recommends cifs-utils tini ffmpeg dcraw libheif-examples \
        $(cat /opt/vips/runtime-packages) \
     && rm -rf /var/lib/apt/lists/* \
     && if [ -d /opt/vips/lib ]; then echo /opt/vips/lib > /etc/ld.so.conf.d/vips.conf && ldconfig; fi \
