@@ -1,6 +1,6 @@
 // XMP sidecars: a small "<file>.xmp" next to each original on the NAS holding what
 // WebPhoto knows about it — caption, tags, favourite, albums, date, location — in the
-// standard format Lightroom, darktable, digiKam, Immich and others read. The files
+// standard format darktable, digiKam, Immich and others read (named photo.jpg.xmp). The files
 // on the share then carry that information even without WebPhoto's database.
 //
 // Safety: an existing .xmp that WebPhoto didn't write (e.g. from Lightroom) is never

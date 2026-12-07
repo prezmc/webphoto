@@ -86,7 +86,7 @@ export async function adminView(ctx) {
       : [`${x.written.toLocaleString()} written`, x.pending && `${x.pending.toLocaleString()} waiting`, x.skippedForeign && `${x.skippedForeign} left alone (made by another app)`, x.failed && `${x.failed} failed`].filter(Boolean).join(' · ');
     return h('section.card',
       h('div.row', icon('file'), h('h3.grow', 'XMP sidecars')),
-      h('p.muted', { style: { margin: 0 } }, 'Save captions, tags, favourites, albums, dates and places in a standard .xmp file beside each original on the NAS, so other photo apps (Lightroom, darktable, digiKam…) see them too, and they survive without WebPhoto.'),
+      h('p.muted', { style: { margin: 0 } }, 'Save captions, tags, favourites, albums, dates and places in a standard .xmp file beside each original on the NAS, so other photo apps (darktable, digiKam, Immich…) see them too, and they survive without WebPhoto.'),
       h('div', seg),
       h('div.muted.small', state));
   }

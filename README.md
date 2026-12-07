@@ -24,7 +24,7 @@ browsing stays fast even when the NAS is slow (or briefly offline).
 | **Folders** | Browse the library the way it is laid out on the NAS, folder by folder |
 | **Duplicates** | Finds exact and near-identical copies (resized, re-encoded or converted) and bursts of almost-identical shots. Pick the keeper, or accept the suggestions for all groups; albums, favourites, captions and locations are merged into the photo you keep |
 | **Live Photos** | An iPhone Live Photo's still and motion clip are paired into one item; the clip plays when you open the photo or hold the LIVE button |
-| **XMP sidecars** | Optional (Admin → Overview): captions, tags, favourites, albums, dates and places written to a standard `.xmp` file beside each original, for Lightroom, darktable, digiKam and others. Existing sidecars from other apps are read on import and never overwritten |
+| **XMP sidecars** | Optional (Admin → Overview): captions, tags, favourites, albums, dates and places written to a standard `.xmp` file beside each original, named `photo.jpg.xmp`, the style darktable, digiKam and Immich read (Lightroom uses a different naming and isn't supported). Existing sidecars from other apps are read on import and never overwritten |
 | **API keys** | Read-only or read-and-write keys for scripts and other apps (`Authorization: Bearer wpk_…`), with optional expiry. Keys can't reach the locked folder, admin or account settings |
 | **People** | Local face detection and grouping (InsightFace in the `webphoto-ml` container). Name, merge, hide and fix groups; search by person name. |
 | **Memories** | "On this day" stories from earlier years and a daily "Revisit <month>", played as full-screen stories with a Ken Burns effect |
