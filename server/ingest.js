@@ -49,8 +49,8 @@ export async function analyse(file, name) {
  *  fallbackTime  ms timestamp to use when the file has no capture date
  * Returns { row, duplicate }.
  */
-export async function ingestFile({ file, owner, name, inPlace = null, fallbackTime, tzOffset = 0, size }) {
-  const hash = await hashFile(file);
+export async function ingestFile({ file, owner, name, inPlace = null, fallbackTime, tzOffset = 0, size, hash: known = null }) {
+  const hash = known || await hashFile(file);
   // Everything goes into the shared library; owner is who added it (and whose folder it's filed in).
   const dup = db.prepare('SELECT * FROM photos WHERE owner_id = ? AND hash = ? AND deleted_at IS NULL').get(LIB, hash);
   if (dup) return { row: dup, duplicate: true };

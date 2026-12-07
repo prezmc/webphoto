@@ -26,6 +26,7 @@ import { resolveSafe, storageHealth } from './storage.js';
 import { ALL_EXT } from './media.js';
 import { parseSidecar, planImport, isAlbumMeta } from '../public/js/takeout-plan.js';
 import { ingestFile } from './ingest.js';
+import { hashFile } from './library.js';
 import { nudgeGeocoder } from './geocode.js';
 import { createRun, updateRun } from './import-runs.js';
 import { LIB } from './shared-library.js';
@@ -36,6 +37,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS takeout_files (
   photo_id TEXT,                 -- NULL when the file was skipped on purpose
   PRIMARY KEY (owner_id, source)
 )`);
+// The file's content fingerprint (SHA-256), so a re-run only skips a file whose bytes match.
+if (!db.prepare('PRAGMA table_info(takeout_files)').all().some((c) => c.name === 'hash')) db.exec('ALTER TABLE takeout_files ADD COLUMN hash TEXT');
 
 // The naming rules, sidecar matching and album detection live in a module shared with
 // the browser import (public/js/takeout-plan.js).
@@ -223,33 +226,60 @@ export function countResult(j, r) {
   j.albumPhotos += r.albumAdded || 0;
 }
 
-const seenStmt = () => db.prepare('SELECT photo_id FROM takeout_files WHERE owner_id = ? AND source = ?');
+const seenStmt = () => db.prepare('SELECT photo_id, hash FROM takeout_files WHERE owner_id = ? AND source = ?');
 export const takeoutSeen = (ownerId, source) => seenStmt().get(ownerId, source);
+export const isHash = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+
+/**
+ * Was this exact file (same place in the export AND same contents) imported before?
+ * Rows from before fingerprints were kept are checked against the photo they point to;
+ * only when that photo has since been deleted for good is the earlier record trusted as is.
+ */
+export function takeoutDone(ownerId, source, hash) {
+  const seen = takeoutSeen(ownerId, source);
+  if (!seen) return null;
+  const known = seen.hash || (seen.photo_id && db.prepare('SELECT hash FROM photos WHERE id = ?').get(seen.photo_id)?.hash) || null;
+  return known === null || known === hash ? seen : null;
+}
+
+/** A photo in the library with exactly these bytes. */
+export const libraryHas = (hash) => db.prepare('SELECT * FROM photos WHERE owner_id = ? AND hash = ? AND deleted_at IS NULL').get(LIB, hash);
 
 /**
  * Import one file of an export (NAS or browser upload). getFile() returns a path to the
  * file's bytes, or null when the caller has none (then only an earlier import can be linked).
- * sameAs: another source of the same export already imported (the same photo in another folder).
+ * hash: the browser's fingerprint of a file it didn't re-send (an album copy); only used to link to identical bytes.
  * Returns { status: 'imported'|'duplicate'|'already'|'gone', photoId, withSidecar, albumAdded, albumCreated }.
  */
-export async function importItem({ owner, source, name, size, sidecar, album, tzOffset = 0, albumIds = new Map(), getFile, sameAs = null }) {
-  const remember = db.prepare('INSERT OR REPLACE INTO takeout_files (owner_id, source, photo_id) VALUES (?, ?, ?)');
+export async function importItem({ owner, source, name, size, sidecar, album, tzOffset = 0, albumIds = new Map(), getFile, hash: claimed = null }) {
+  const remember = db.prepare('INSERT OR REPLACE INTO takeout_files (owner_id, source, photo_id, hash) VALUES (?, ?, ?, ?)');
   const out = { status: 'already', photoId: null, withSidecar: !!sidecar, albumAdded: 0, albumCreated: false };
-  // Imported on an earlier run: don't import again, even if it has since been deleted
-  // from the library (that was deliberate), but keep album membership.
-  const prev = takeoutSeen(owner.id, source) || (sameAs ? takeoutSeen(owner.id, sameAs) : null);
+  // Files are matched by their contents only, never by name: hash the bytes we were given,
+  // or (for an album copy the browser didn't re-send) the fingerprint it computed.
+  const file = (await getFile?.()) || null;
+  const hash = file ? await hashFile(file) : isHash(claimed) ? claimed : null;
+  if (!hash) throw Object.assign(new Error('File needed'), { status: 400 });
+  const prev = takeoutDone(owner.id, source, hash);
   if (prev) {
-    if (!takeoutSeen(owner.id, source)) remember.run(owner.id, source, prev.photo_id);
+    // Imported on an earlier run: don't import again, even if it has since been deleted
+    // from the library (that was deliberate), but keep album membership.
+    if (!prev.hash) remember.run(owner.id, source, prev.photo_id, hash);
     if (!prev.photo_id || !db.prepare('SELECT 1 FROM photos WHERE id = ? AND deleted_at IS NULL').get(prev.photo_id)) return { ...out, status: 'gone' };
     out.photoId = prev.photo_id;
-  } else {
-    const file = await getFile?.();
-    if (!file) throw Object.assign(new Error('File needed'), { status: 400 });
-    const { row, duplicate } = await ingestFile({ file, owner, name, fallbackTime: sidecar?.takenAt ?? undefined, tzOffset, size });
+  } else if (file) {
+    const { row, duplicate } = await ingestFile({ file, owner, name, fallbackTime: sidecar?.takenAt ?? undefined, tzOffset, size, hash });
     out.photoId = row.id;
     out.status = duplicate ? 'duplicate' : 'imported';
     if (sidecar) applySidecar(row, sidecar);
-    remember.run(owner.id, source, row.id);
+    remember.run(owner.id, source, row.id, hash);
+  } else {
+    // Not sent: only allowed when a photo with exactly these bytes is already in the library.
+    const row = libraryHas(hash);
+    if (!row) throw Object.assign(new Error('File needed'), { status: 400 });
+    out.photoId = row.id;
+    out.status = 'linked';
+    if (sidecar) applySidecar(row, sidecar);
+    remember.run(owner.id, source, row.id, hash);
   }
   // A Live Photo's clip is shown through its still, so it isn't added to albums itself.
   if (album && !db.prepare('SELECT live_photo_id FROM photos WHERE id = ?').get(out.photoId)?.live_photo_id) {

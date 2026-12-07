@@ -6,6 +6,7 @@ import { h, icon, toast, toastError, plural, bytes } from '../ui.js';
 import { post, patch } from '../api.js';
 import { reportBrowserImport } from '../import-tracker.js';
 import { openZip } from '../zip-reader.js';
+import { hashBlob } from '../sha256.js';
 import { ALL_EXT, extname, dirname, basename, lower, parseSidecar, isAlbumMeta, planImport } from '../takeout-plan.js';
 
 const CONCURRENCY = 3;
@@ -138,6 +139,7 @@ function createPanel() {
   function summaryNumbers() {
     const items = planImport(plan.folders, getOptions()); // options may have changed since picking
     plan.items = items;
+    // Only an estimate for the summary: the import itself compares file contents.
     const keyOf = (m) => `${lower(m.name)}|${m.size}|${m.sidecar?.takenAt ?? ''}`;
     const toImport = items.filter((m) => !m.skip);
     const albums = new Set(toImport.filter((m) => m.album).map((m) => m.album.title));
@@ -165,7 +167,7 @@ function createPanel() {
     const skippedTotal = s.skippedBytes.edited + s.skippedBytes.live + s.skippedBytes.trash;
     const rows = [
       ['To upload', s.size, `${n(s.unique)} photos & videos`],
-      s.copies ? ['Album copies', s.copyBytes, `${s.copies === 1 ? '1 repeat of a photo' : `${n(s.copies)} repeats of photos`} in album folders — added to the albums, not uploaded again`] : null,
+      s.copies ? ['Album copies', s.copyBytes, `${s.copies === 1 ? '1 repeat of a photo' : `${n(s.copies)} repeats of photos`} in album folders (estimate) — each file is checked by its contents first; only exact copies are added to albums instead of uploaded again`] : null,
       skippedTotal ? ['Skipped', skippedTotal, skipped] : null,
       otherCount ? ['Not imported', otherBytes, `${otherCount === 1 ? '1 other file' : `${n(otherCount)} other files`}: ${[...plan.other.entries()].sort((a, b) => b[1].bytes - a[1].bytes).slice(0, 6).map(([ext, o]) => `${ext} ×${n(o.count)}`).join(', ')}`] : null,
       plan.jsonBytes ? ['Google details', plan.jsonBytes, 'the .json files read for dates, places and captions'] : null,
@@ -197,7 +199,7 @@ function createPanel() {
     const wake = await navigator.wakeLock?.request('screen').catch(() => null);
     const beforeUnload = (e) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', beforeUnload);
-    state = { total: toImport.length, done: 0, imported: 0, duplicates: 0, already: 0, linked: 0, failed: 0, albumPhotos: 0, albumsCreated: 0, bytesDone: 0, bytesTotal: 0, errors: [], current: new Set(), startedAt: Date.now(), label };
+    state = { total: toImport.length, checking: false, checkDone: 0, checkTotal: 0, done: 0, imported: 0, duplicates: 0, already: 0, linked: 0, failed: 0, albumPhotos: 0, albumsCreated: 0, bytesDone: 0, bytesTotal: 0, errors: [], current: new Set(), startedAt: Date.now(), label };
     const draw = drawProgress();
     const timer = setInterval(draw, 500);
     // The server keeps a record of the run (Admin → Recent imports), updated as it goes.
@@ -210,20 +212,36 @@ function createPanel() {
     let runError = null;
     const tzOffset = new Date().getTimezoneOffset();
     try {
-      // What earlier runs already imported.
-      const done = new Set();
-      for (let i = 0; i < toImport.length && !stop; i += 2000) {
-        const r = await post('/api/admin/takeout/check', { ownerId: opt.ownerId, sources: toImport.slice(i, i + 2000).map((m) => m.source) });
-        for (const s of r.done) done.add(s);
+      // Fingerprint every file by its contents (read here, nothing is sent). Files are only
+      // ever treated as the same photo when their bytes are identical, never by name.
+      state.checking = true;
+      state.checkTotal = toImport.reduce((t, m) => t + (m.size || 0), 0);
+      const hashed = [];
+      for (const m of toImport) {
+        if (stop) break;
+        state.current.add(m.name);
+        try { hashed.push({ ...m, hash: await hashBlob(await m.blob(), (b) => { state.checkDone += b; }) }); } catch (e) {
+          state.failed++; state.done++;
+          if (state.errors.length < 200) state.errors.push({ file: m.source, error: `Could not read: ${e.message}` });
+        } finally { state.current.delete(m.name); }
+      }
+      state.checking = false;
+      // What earlier runs already imported (same place in the export and same contents),
+      // and contents already in the library under any name.
+      const done = new Set(), have = new Set();
+      for (let i = 0; i < hashed.length && !stop; i += 2000) {
+        const r = await post('/api/admin/takeout/check', { ownerId: opt.ownerId, items: hashed.slice(i, i + 2000).map((m) => ({ source: m.source, hash: m.hash })) });
+        for (const x of r.done) done.add(x);
+        for (const x of r.have) have.add(x);
       }
       // The same photo in several folders (year + albums) is uploaded once; the rest link to it.
-      const first = new Map();
+      const first = new Set();
       const work = [], linkOnly = [];
-      for (const m of toImport) {
-        const key = `${lower(m.name)}|${m.size}|${m.sidecar?.takenAt ?? ''}`;
+      for (const m of hashed) {
         if (done.has(m.source)) { if (m.album) linkOnly.push(m); else { state.already++; state.done++; } continue; }
-        if (first.has(key)) { linkOnly.push({ ...m, sameAs: first.get(key).source }); continue; }
-        first.set(key, m);
+        if (have.has(m.hash)) { linkOnly.push({ ...m, inLibrary: true }); continue; }
+        if (first.has(m.hash)) { linkOnly.push({ ...m, copy: true }); continue; }
+        first.add(m.hash);
         work.push(m);
         state.bytesTotal += m.size;
       }
@@ -235,14 +253,14 @@ function createPanel() {
         state.albumPhotos += r.albumAdded || 0;
         if (r.albumCreated) state.albumsCreated++;
       };
-      const meta = (m) => ({ ownerId: opt.ownerId, source: m.source, sameAs: m.sameAs || null, name: m.name, sidecar: m.sidecar, album: m.album, tzOffset });
+      const meta = (m) => ({ ownerId: opt.ownerId, source: m.source, hash: m.hash, name: m.name, sidecar: m.sidecar, album: m.album, tzOffset });
       async function upload(m) {
         for (let attempt = 0; ; attempt++) {
           let sent = 0; // this file's bytes counted so far (uploads run in parallel)
           const count = (loaded) => { state.bytesDone += loaded - sent; sent = loaded; };
           try {
             const form = new FormData();
-            form.append('meta', JSON.stringify({ ...meta(m), sameAs: null }));
+            form.append('meta', JSON.stringify(meta(m)));
             form.append('file', await m.blob(), m.name);
             const r = await sendItem(form, count);
             count(m.size);
@@ -275,9 +293,11 @@ function createPanel() {
         form.append('meta', JSON.stringify(meta(m)));
         try {
           const r = await sendItem(form);
-          return m.sameAs && r.status === 'already' ? { ...r, status: 'linked' } : r;
+          // Linked to identical bytes: an album copy of a file sent this run, or already in the library.
+          return r.status === 'linked' && !m.copy ? { ...r, status: 'duplicate' } : r;
         } catch (e) {
-          if (e.status === 400 && m.sameAs) return upload(m); // its first copy failed: send this one
+          // Its first copy failed, or the library's copy was just deleted: send this one.
+          if (e.status === 400 && (m.copy || m.inLibrary)) return upload(m);
           throw e;
         }
       });
@@ -307,12 +327,13 @@ function createPanel() {
       reportBrowserImport({ running: !finished, done: s.done, total: s.total, imported: s.imported, failed: s.failed, startedAt: s.startedAt, finishedAt: s.finished || null, stopped: stop, label: s.label });
       status.replaceChildren(...[
         h('div.kv',
-          h('span.k', 'Status'), h('span', finished ? (stop ? 'Stopped — pick the same export again to continue' : 'Finished') : h('span.row', h('div.spinner', { style: { width: '14px', height: '14px' } }), `Importing… ${pct}%`)),
+          h('span.k', 'Status'), h('span', finished ? (stop ? 'Stopped — pick the same export again to continue' : 'Finished') : h('span.row', h('div.spinner', { style: { width: '14px', height: '14px' } }),
+            s.checking ? `Checking files… ${s.checkTotal ? Math.round((s.checkDone / s.checkTotal) * 100) : 0}% (${bytes(s.checkDone)} of ${bytes(s.checkTotal)} read on this computer)` : `Importing… ${pct}%`)),
           h('span.k', 'Progress'), h('span', `${n(s.done)} of ${n(s.total)}${s.bytesTotal ? ` · ${bytes(s.bytesDone)} of ${bytes(s.bytesTotal)} uploaded` : ''}${!finished && eta ? ` · ${eta}` : ''}`),
           h('span.k', 'Imported'), h('span', `${n(s.imported)} new${s.duplicates ? ` · ${n(s.duplicates)} already in the library` : ''}${s.already ? ` · ${n(s.already)} from a previous run` : ''}`),
           h('span.k', 'Albums'), h('span', `${n(s.albumsCreated)} created · ${n(s.albumPhotos)} photos placed${s.linked ? ` (${s.linked === 1 ? '1 was a copy' : `${n(s.linked)} were copies`} of a photo already uploaded)` : ''}`),
           h('span.k', 'Failed'), h('span', n(s.failed)),
-          !finished && s.current.size ? h('span.k', 'Uploading') : null, !finished && s.current.size ? h('span.mono.small', [...s.current].join(', ')) : null),
+          !finished && s.current.size ? h('span.k', s.checking ? 'Reading' : 'Uploading') : null, !finished && s.current.size ? h('span.mono.small', [...s.current].join(', ')) : null),
         finished ? null : h('div.meter', h('div', { style: { width: `${pct}%` } })),
         s.errors.length ? h('details', h('summary', plural(s.errors.length, 'problem')),
           h('div.mono.small', { style: { maxHeight: '240px', overflow: 'auto' } }, s.errors.map((e) => h('div', `${e.file} — ${e.error}`)))) : null,

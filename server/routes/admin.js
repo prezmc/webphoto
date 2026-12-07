@@ -8,7 +8,7 @@ import { noApiKeys, requireAdmin, hashPassword, validatePassword, validateUserna
 import { storageHealth, checkStorage, diskUsage } from '../storage.js';
 import { cacheStats, clearCache } from '../cache.js';
 import { prewarmStats, restartPrewarm } from '../prewarm.js';
-import { startTakeout, takeoutStatus, cancelTakeout, importItem, takeoutSeen } from '../takeout.js';
+import { startTakeout, takeoutStatus, cancelTakeout, importItem, takeoutDone, libraryHas, isHash } from '../takeout.js';
 import { createRun, updateRun, listRuns, getRun, cleanStats } from '../import-runs.js';
 import multer from 'multer';
 import path from 'node:path';
@@ -220,8 +220,14 @@ function takeoutOwner(id, req) {
 }
 r.post('/takeout/check', (req, res) => {
   const owner = takeoutOwner(req.body?.ownerId, req);
-  const sources = Array.isArray(req.body?.sources) ? req.body.sources.slice(0, 5000) : [];
-  res.json({ done: sources.filter((s) => typeof s === 'string' && takeoutSeen(owner.id, uploadSource(s))) });
+  // Each item is { source, hash }: "done" needs the same place in the export AND the same
+  // contents; "have" lists contents already in the library under any name.
+  const items = (Array.isArray(req.body?.items) ? req.body.items.slice(0, 5000) : [])
+    .filter((i) => i && typeof i.source === 'string' && isHash(i.hash));
+  res.json({
+    done: items.filter((i) => takeoutDone(owner.id, uploadSource(i.source), i.hash)).map((i) => i.source),
+    have: [...new Set(items.map((i) => i.hash))].filter((h) => libraryHas(h)),
+  });
 });
 const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
 const str = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
@@ -241,7 +247,7 @@ r.post('/takeout/item', requireWritable, takeoutUpload.single('file'), async (re
     const album = m.album && str(m.album.title, 120) ? { title: str(m.album.title, 120), description: str(m.album.description, 2000) } : null;
     if (!m.source) throw httpError(400, 'Missing source');
     const r2 = await importItem({
-      owner, source: uploadSource(m.source), sameAs: m.sameAs ? uploadSource(m.sameAs) : null,
+      owner, source: uploadSource(m.source), hash: m.hash,
       name, size: req.file?.size, sidecar, album, tzOffset: Math.max(-1440, Math.min(1440, num(m.tzOffset) || 0)),
       getFile: async () => req.file?.path || null,
     });
