@@ -1,0 +1,76 @@
+// One place that turns a file into a library item: used by browser uploads,
+// NAS imports (in place) and WebDAV phone backup.
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { db, now, newId, httpError } from './db.js';
+import { storeOriginal } from './storage.js';
+import { readMetadata, render, VARIANTS } from './imaging.js';
+import { primeDerivative, primeSource, decodeSource, renderQueue } from './cache.js';
+import { mediaKind, probeVideo, videoMime, tools } from './media.js';
+import { hashFile } from './library.js';
+import { nudgeIndexer } from './smart.js';
+
+export class UnsupportedMedia extends Error {}
+
+/** Read metadata and produce the decoded source (if needed) + thumbnail for a local file. */
+export async function analyse(file, name) {
+  const kind = mediaKind(name);
+  if (!kind) throw new UnsupportedMedia('Not a supported photo or video file');
+  let meta, source = null;
+  if (kind === 'video') {
+    if (!tools.ffprobe || !tools.ffmpeg) throw new UnsupportedMedia('Video support needs ffmpeg, which is not installed on this server');
+    const v = await probeVideo(file);
+    source = await renderQueue(() => decodeSource(file, 'video', { duration: v.duration }));
+    meta = { ...v, mime: videoMime(name), mediaType: 'video' };
+  } else if (kind === 'heic' || kind === 'raw') {
+    const exifOnly = await readMetadata(file).catch(() => null); // EXIF (sharp can't decode the pixels)
+    source = await renderQueue(() => decodeSource(file, kind, { orientation: exifOnly?.orientation }));
+    meta = await readMetadata(file, { decoded: source });
+    meta.mime = kind === 'heic' ? 'image/heic' : `image/x-raw-${path.extname(name).slice(1).toLowerCase()}`;
+    meta.mediaType = 'image';
+  } else {
+    meta = await readMetadata(file);
+    meta.mediaType = 'image';
+  }
+  const thumb = await renderQueue(() => render(source || file, null, VARIANTS.thumb));
+  return { kind, meta, source, thumb };
+}
+
+/**
+ * Add a file to a user's library.
+ *  file      local path to read (a temp upload, or the NAS file itself for in-place imports)
+ *  inPlace   rel_path of an existing NAS file to index without copying (managed = 0)
+ *  fallbackTime  ms timestamp to use when the file has no capture date
+ * Returns { row, duplicate }.
+ */
+export async function ingestFile({ file, owner, name, inPlace = null, fallbackTime, tzOffset = 0, size }) {
+  const hash = await hashFile(file);
+  const dup = db.prepare('SELECT * FROM photos WHERE owner_id = ? AND hash = ? AND deleted_at IS NULL').get(owner.id, hash);
+  if (dup) return { row: dup, duplicate: true };
+
+  let a;
+  try { a = await analyse(file, name); } catch (e) {
+    if (e instanceof UnsupportedMedia) throw httpError(415, e.message);
+    throw httpError(415, `Could not read this file: ${e.message}`);
+  }
+  const { meta } = a;
+  let takenAt = typeof meta.takenAt === 'number' ? meta.takenAt : null;
+  if (!takenAt && meta.takenAt?.utc) takenAt = meta.takenAt.utc - tzOffset * 60000; // video UTC → wall clock
+  if (!takenAt) takenAt = (fallbackTime || now()) - tzOffset * 60000;
+  if (size == null) size = (await fsp.stat(file)).size;
+
+  const relPath = inPlace || await storeOriginal(file, owner.username, takenAt, name);
+  const id = newId();
+  db.prepare(`INSERT INTO photos (id, owner_id, rel_path, managed, filename, mime, size, width, height, hash, taken_at, uploaded_at,
+    camera_make, camera_model, lens, iso, exposure, aperture, focal_length, gps_lat, gps_lng, media_type, duration, video_codec)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    id, owner.id, relPath, inPlace ? 0 : 1, path.basename(name), meta.mime, size, meta.width, meta.height, hash, takenAt, now(),
+    meta.cameraMake ?? null, meta.cameraModel ?? null, meta.lens ?? null, meta.iso ?? null, meta.exposure ?? null, meta.aperture ?? null,
+    meta.focalLength ?? null, meta.gpsLat ?? null, meta.gpsLng ?? null, meta.mediaType, meta.duration ?? null, meta.codec ?? null,
+  );
+  const row = db.prepare('SELECT * FROM photos WHERE id = ?').get(id);
+  if (a.source) await primeSource(row, a.source).catch(() => {});
+  await primeDerivative(row, 'thumb', a.thumb).catch(() => {});
+  nudgeIndexer();
+  return { row, duplicate: false };
+}

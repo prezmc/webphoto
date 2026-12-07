@@ -1,0 +1,283 @@
+import { Router } from 'express';
+import multer from 'multer';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { config } from '../config.js';
+import { db, now, audit, httpError } from '../db.js';
+import { requireAuth } from '../auth.js';
+import { requireWritable } from '../storage.js';
+import { render, FORMATS, parseEdits, autoEnhance } from '../imaging.js';
+import { normalizeEdits, isIdentity } from '../../public/js/edits-math.js';
+import { purgePhoto, renderQueue, sourceFor, getDerivative } from '../cache.js';
+import {
+  photoSummary, photoDetails, getViewablePhoto, getOwnedPhoto, sendDerivative, sendOriginal, sendZip, sendVideo,
+  purgePhotos, escapeLike, contentDisposition, lockPhotos,
+} from '../library.js';
+import { albumAccess } from './albums.js';
+import { smartReady, smartSearch, nudgeIndexer } from '../smart.js';
+import { ingestFile } from '../ingest.js';
+
+const upload = multer({
+  dest: path.join(config.cacheDir, 'tmp'),
+  limits: { fileSize: config.maxUploadBytes, files: 1, fields: 10 },
+});
+
+const r = Router();
+r.use(requireAuth);
+
+const requireUnlocked = (req) => { if (!req.user.unlocked) throw httpError(423, 'Locked folder is locked', { locked: true }); };
+
+r.get('/', async (req, res) => {
+  const view = String(req.query.view || 'library');
+  const q = String(req.query.q || '').trim().slice(0, 100);
+  const limit = Math.min(500, Math.max(1, +req.query.limit || 200));
+  const where = ['owner_id = ?'];
+  const params = [req.user.id];
+
+  if (view === 'locked') {
+    requireUnlocked(req);
+    where.push('locked = 1', 'deleted_at IS NULL');
+  } else {
+    where.push('locked = 0');
+    if (view === 'trash') where.push('deleted_at IS NOT NULL');
+    else {
+      where.push('deleted_at IS NULL');
+      if (view === 'archive') where.push('archived = 1');
+      else if (view === 'favorites') where.push('favorite = 1');
+      else if (view === 'videos') where.push("media_type = 'video'");
+      else if (!q) where.push('archived = 0');
+    }
+  }
+  if (q && view !== 'locked') {
+    const like = escapeLike(q);
+    where.push(`(filename LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR camera_make LIKE ? ESCAPE '\\'
+      OR camera_model LIKE ? ESCAPE '\\' OR lens LIKE ? ESCAPE '\\' OR strftime('%Y', taken_at / 1000, 'unixepoch') = ?
+      OR id IN (SELECT ap.photo_id FROM album_photos ap JOIN albums a ON a.id = ap.album_id WHERE a.owner_id = ? AND a.title LIKE ? ESCAPE '\\')
+      OR id IN (SELECT f.photo_id FROM faces f JOIN people pe ON pe.id = f.person_id WHERE pe.owner_id = ? AND pe.name LIKE ? ESCAPE '\\')
+      OR (? = 1 AND media_type = 'video'))`);
+    params.push(like, like, like, like, like, q, req.user.id, like, req.user.id, like, /^videos?$/i.test(q) ? 1 : 0);
+  }
+  if (req.query.cursor) {
+    const [t, id] = String(req.query.cursor).split('_');
+    where.push('(taken_at < ? OR (taken_at = ? AND id < ?))');
+    params.push(+t, +t, id);
+  }
+  // Smart search: exact metadata matches first, then photos ranked by visual similarity.
+  if (q && !req.query.cursor && view !== 'trash' && view !== 'locked' && smartReady()) {
+    const exact = db.prepare(`SELECT * FROM photos WHERE ${where.join(' AND ')} ORDER BY taken_at DESC, id DESC LIMIT 500`).all(...params);
+    let ranked = null;
+    // With exact text hits (e.g. a camera name), only add strong visual matches.
+    try { ranked = await smartSearch(req.user.id, q, { minScore: exact.length ? 0.26 : 0 }); } catch (e) { console.warn('[smart] search failed:', e.message); }
+    if (ranked) {
+      const seen = new Set(exact.map((p) => p.id));
+      const byId = db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0');
+      const similar = [];
+      for (const { id, score } of ranked) {
+        if (seen.has(id)) continue;
+        const p = byId.get(id, req.user.id);
+        if (p) similar.push({ ...photoSummary(p), score: +score.toFixed(3) });
+      }
+      return res.json({ photos: [...exact.map(photoSummary), ...similar], nextCursor: null, smart: true, exactCount: exact.length });
+    }
+  }
+  const rows = db.prepare(`SELECT * FROM photos WHERE ${where.join(' AND ')} ORDER BY taken_at DESC, id DESC LIMIT ?`).all(...params, limit + 1);
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  res.json({ photos: page.map(photoSummary), nextCursor: rows.length > limit ? `${last.taken_at}_${last.id}` : null });
+});
+
+r.get('/stats', (req, res) => {
+  const s = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(size),0) AS bytes,
+    SUM(favorite) AS favorites, SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS trashed,
+    SUM(CASE WHEN media_type = 'video' THEN 1 ELSE 0 END) AS videos
+    FROM photos WHERE owner_id = ? AND locked = 0`).get(req.user.id);
+  res.json(s);
+});
+
+/** Map view: every geotagged photo as [id, lat, lng, version, takenAt]. */
+r.get('/geo', (req, res) => {
+  const rows = db.prepare(`SELECT id, gps_lat, gps_lng, version, taken_at FROM photos
+    WHERE owner_id = ? AND deleted_at IS NULL AND locked = 0 AND archived = 0 AND gps_lat IS NOT NULL AND gps_lng IS NOT NULL
+      AND NOT (gps_lat = 0 AND gps_lng = 0)
+    ORDER BY taken_at DESC`).all(req.user.id);
+  res.json({ points: rows.map((p) => [p.id, p.gps_lat, p.gps_lng, p.version, p.taken_at]) });
+});
+
+/** Summaries for a list of ids (map view), in the order given. */
+r.post('/summaries', (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, 1000) : [];
+  const stmt = db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0');
+  res.json({ photos: ids.map((id) => stmt.get(id, req.user.id)).filter(Boolean).map(photoSummary) });
+});
+
+/** Backup helpers: which of these SHA-256 hashes are already in the library? */
+r.post('/exists', (req, res) => {
+  const hashes = Array.isArray(req.body?.hashes) ? req.body.hashes.filter((x) => /^[a-f0-9]{64}$/.test(x)).slice(0, 5000) : [];
+  const stmt = db.prepare('SELECT 1 FROM photos WHERE owner_id = ? AND hash = ?');
+  res.json({ existing: hashes.filter((x) => stmt.get(req.user.id, x)) });
+});
+
+r.post('/upload', requireWritable, upload.single('file'), async (req, res) => {
+  const f = req.file;
+  if (!f) throw httpError(400, 'No file received');
+  try {
+    const albumId = req.body.albumId ? String(req.body.albumId) : null;
+    const name = String(req.body.name || f.originalname || 'photo').slice(0, 200);
+    const lm = +req.body.lastModified;
+    const { row, duplicate } = await ingestFile({
+      file: f.path, owner: req.user, name, size: f.size,
+      fallbackTime: Number.isFinite(lm) && lm > 0 ? lm : now(), tzOffset: +req.body.tzOffset || 0,
+    });
+    if (albumId && !row.locked) {
+      const acc = albumAccess(albumId, req.user);
+      if (acc && (acc.role === 'owner' || acc.role === 'contributor')) {
+        db.prepare('INSERT OR IGNORE INTO album_photos (album_id, photo_id, added_by, added_at) VALUES (?, ?, ?, ?)').run(albumId, row.id, req.user.id, now());
+        db.prepare('UPDATE albums SET updated_at = ? WHERE id = ?').run(now(), albumId);
+      }
+    }
+    if (!duplicate) audit(req, 'upload', row.rel_path);
+    res.status(duplicate ? 200 : 201).json({ photo: photoSummary(row), duplicate });
+  } finally {
+    fsp.unlink(f.path).catch(() => {});
+  }
+});
+
+const BATCH = {
+  favorite: 'UPDATE photos SET favorite = 1 WHERE id = ? AND owner_id = ?',
+  unfavorite: 'UPDATE photos SET favorite = 0 WHERE id = ? AND owner_id = ?',
+  archive: 'UPDATE photos SET archived = 1 WHERE id = ? AND owner_id = ?',
+  unarchive: 'UPDATE photos SET archived = 0 WHERE id = ? AND owner_id = ?',
+  trash: 'UPDATE photos SET deleted_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0',
+  restore: 'UPDATE photos SET deleted_at = NULL WHERE id = ? AND owner_id = ?',
+};
+
+r.post('/batch', async (req, res) => {
+  const { action } = req.body || {};
+  let ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, 5000) : [];
+  if (!ids.length) throw httpError(400, 'No photos selected');
+  // Photos in the locked folder can only be touched while it is unlocked.
+  if (!req.user.unlocked) {
+    const isLocked = db.prepare('SELECT locked FROM photos WHERE id = ?');
+    ids = ids.filter((id) => !isLocked.get(id)?.locked);
+  }
+  if (action === 'lock' || action === 'unlock') {
+    if (action === 'lock' && !db.prepare('SELECT lock_pin_hash FROM users WHERE id = ?').get(req.user.id)?.lock_pin_hash) {
+      throw httpError(400, 'Set up the locked folder first', { needPin: true });
+    }
+    if (action === 'unlock') requireUnlocked(req);
+    const count = lockPhotos(ids, req.user.id, action === 'lock');
+    audit(req, `photos_${action}ed`, `${count} photos`);
+    return res.json({ ok: true, count });
+  }
+  if (action === 'delete') {
+    // Trash items, or (inside the unlocked locked folder) locked items, are deleted for good.
+    const rows = ids.map((id) => db.prepare('SELECT * FROM photos WHERE id = ? AND owner_id = ? AND (deleted_at IS NOT NULL OR locked = 1)').get(id, req.user.id)).filter(Boolean);
+    await purgePhotos(rows);
+    audit(req, 'photos_deleted', `${rows.length} photos`);
+    return res.json({ ok: true, count: rows.length });
+  }
+  const sql = BATCH[action];
+  if (!sql) throw httpError(400, 'Unknown action');
+  const stmt = db.prepare(sql);
+  const run = db.transaction(() => {
+    let n = 0;
+    for (const id of ids) n += (action === 'trash' ? stmt.run(now(), id, req.user.id) : stmt.run(id, req.user.id)).changes;
+    return n;
+  });
+  const count = run();
+  if (action === 'trash' || action === 'restore') audit(req, `photos_${action}`, `${count} photos`);
+  res.json({ ok: true, count });
+});
+
+r.post('/trash/empty', async (req, res) => {
+  const rows = db.prepare('SELECT * FROM photos WHERE owner_id = ? AND deleted_at IS NOT NULL AND locked = 0').all(req.user.id);
+  await purgePhotos(rows);
+  audit(req, 'trash_emptied', `${rows.length} photos`);
+  res.json({ ok: true, count: rows.length });
+});
+
+r.post('/zip', async (req, res) => {
+  const ids = String(req.body?.ids || '').split(',').filter(Boolean).slice(0, 5000);
+  const photos = ids.map((id) => { try { return getViewablePhoto(id, req.user); } catch { return null; } }).filter(Boolean);
+  if (!photos.length) throw httpError(404, 'Nothing to download');
+  await sendZip(res, photos, `WebPhoto-${new Date().toISOString().slice(0, 10)}.zip`);
+});
+
+r.get('/:id', (req, res) => {
+  const p = getViewablePhoto(req.params.id, req.user);
+  const albums = db.prepare(`SELECT a.id, a.title FROM album_photos ap JOIN albums a ON a.id = ap.album_id
+    LEFT JOIN album_members m ON m.album_id = a.id AND m.user_id = ?
+    WHERE ap.photo_id = ? AND (a.owner_id = ? OR m.user_id IS NOT NULL) ORDER BY a.title`).all(req.user.id, p.id, req.user.id);
+  const owner = db.prepare('SELECT display_name FROM users WHERE id = ?').get(p.owner_id);
+  const isOwner = p.owner_id === req.user.id;
+  const details = photoDetails(p, { publicView: !isOwner });
+  const people = isOwner ? db.prepare(`SELECT DISTINCT pe.id, pe.name FROM faces f JOIN people pe ON pe.id = f.person_id
+    WHERE f.photo_id = ? AND pe.hidden = 0 ORDER BY pe.name IS NULL, pe.name`).all(p.id) : [];
+  res.json({ photo: { ...details, albums, people, ownerName: owner?.display_name, isOwner } });
+});
+
+r.patch('/:id', (req, res) => {
+  const p = getOwnedPhoto(req.params.id, req.user);
+  const b = req.body || {};
+  const sets = [], vals = [];
+  if ('description' in b) { sets.push('description = ?'); vals.push(b.description ? String(b.description).slice(0, 2000) : null); }
+  if ('favorite' in b) { sets.push('favorite = ?'); vals.push(b.favorite ? 1 : 0); }
+  if ('archived' in b) { sets.push('archived = ?'); vals.push(b.archived ? 1 : 0); }
+  if ('takenAt' in b && Number.isFinite(+b.takenAt)) { sets.push('taken_at = ?'); vals.push(+b.takenAt); }
+  if (sets.length) db.prepare(`UPDATE photos SET ${sets.join(', ')} WHERE id = ?`).run(...vals, p.id);
+  res.json({ photo: photoDetails(db.prepare('SELECT * FROM photos WHERE id = ?').get(p.id)) });
+});
+
+r.put('/:id/edits', (req, res) => {
+  const p = getOwnedPhoto(req.params.id, req.user);
+  if (p.media_type === 'video') throw httpError(400, 'Videos cannot be edited');
+  const e = normalizeEdits(req.body?.edits);
+  const json = isIdentity(e) ? null : JSON.stringify(e);
+  db.prepare('UPDATE photos SET edits = ?, version = version + 1 WHERE id = ?').run(json, p.id);
+  purgePhoto(p.id, { keepBase: true });
+  nudgeIndexer();
+  audit(req, json ? 'photo_edited' : 'photo_reverted', p.id);
+  res.json({ photo: photoDetails(db.prepare('SELECT * FROM photos WHERE id = ?').get(p.id)) });
+});
+
+/** Suggested brightness/contrast/saturation/warmth for one-tap auto-enhance. */
+r.get('/:id/enhance', async (req, res) => {
+  const p = getOwnedPhoto(req.params.id, req.user);
+  const base = await getDerivative(p, 'base');
+  res.json({ adjustments: await autoEnhance(base) });
+});
+
+r.get('/:id/img/:variant', async (req, res) => {
+  const p = getViewablePhoto(req.params.id, req.user);
+  await sendDerivative(req, res, p, req.params.variant, p.locked ? 'private, no-store' : 'private, max-age=31536000, immutable');
+});
+
+r.get('/:id/video', async (req, res) => {
+  const p = getViewablePhoto(req.params.id, req.user);
+  await sendVideo(req, res, p, { compat: req.query.compat === '1' });
+});
+
+r.get('/:id/original', async (req, res) => {
+  const p = getViewablePhoto(req.params.id, req.user);
+  await sendOriginal(res, p);
+});
+
+r.get('/:id/export', async (req, res) => {
+  const p = getViewablePhoto(req.params.id, req.user);
+  const format = FORMATS[req.query.format] ? String(req.query.format) : 'jpeg';
+  const w = Math.min(16384, Math.max(0, Math.round(+req.query.w || 0))) || undefined;
+  const h = Math.min(16384, Math.max(0, Math.round(+req.query.h || 0))) || undefined;
+  const quality = Math.min(100, Math.max(1, Math.round(+req.query.q || 90)));
+  const withEdits = req.query.edits !== '0';
+  const src = await sourceFor(p);
+  const buf = await renderQueue(() => render(src, withEdits ? parseEdits(p.edits) : null, { w, h, format, quality }));
+  const base = path.basename(p.filename, path.extname(p.filename));
+  res.set({
+    'Content-Type': FORMATS[format].mime,
+    'Content-Disposition': contentDisposition(`${base}${w || h ? `-${w || h}px` : ''}.${FORMATS[format].ext}`),
+    'Cache-Control': 'private, no-store',
+  });
+  res.end(buf);
+});
+
+export default r;

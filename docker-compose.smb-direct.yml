@@ -1,0 +1,54 @@
+# Alternative: mount the SMB share from inside the container (useful on hosts
+# where Docker CIFS volumes are unavailable, e.g. some NAS/Portainer setups).
+#
+#   docker compose -f docker-compose.smb-direct.yml up -d --build
+#
+# Requires extra capabilities for mount(2). Prefer docker-compose.yml when you can.
+
+services:
+  webphoto:
+    build: .
+    image: webphoto:latest
+    container_name: webphoto
+    restart: unless-stopped
+    ports:
+      - "${WEBPHOTO_PORT:-8080}:8080"
+    env_file: .env
+    environment:
+      STORAGE_ROOT: /photos
+      CACHE_DIR: /cache
+      DATA_DIR: /data
+      ML_URL: "${ML_URL:-http://webphoto-ml:3003}"
+      ML_API_KEY: "${ML_API_KEY:-}"
+      SMB_SHARE: "//${NAS_HOST}/${NAS_SHARE}${NAS_SUBPATH:-}"
+      SMB_USERNAME: "${NAS_USER}"
+      SMB_PASSWORD: "${NAS_PASSWORD}"
+      SMB_VERSION: "${SMB_VERSION:-3.0}"
+    cap_add:
+      - SYS_ADMIN
+      - DAC_READ_SEARCH
+    security_opt:
+      - apparmor:unconfined
+    volumes:
+      - webphoto-cache:/cache
+      - webphoto-data:/data
+
+
+  # Local AI for smart search. Optional: remove this service (and ML_URL) to disable.
+  webphoto-ml:
+    build: ./ml
+    image: webphoto-ml:latest
+    container_name: webphoto-ml
+    restart: unless-stopped
+    environment:
+      ML_API_KEY: "${ML_API_KEY:-}"
+      # Faster on weak CPUs: Xenova/clip-vit-base-patch32 (less accurate)
+      ML_MODEL: "${ML_MODEL:-Xenova/clip-vit-base-patch16}"
+    volumes:
+      - webphoto-models:/models
+    # No ports published: only WebPhoto talks to it over the compose network.
+
+volumes:
+  webphoto-cache:
+  webphoto-data:
+  webphoto-models:

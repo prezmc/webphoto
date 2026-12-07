@@ -1,0 +1,60 @@
+# WebPhoto with the NAS share mounted by the host or container platform
+# (for example a hosting panel's built-in SMB/CIFS mount feature).
+#
+# Point the platform's mount at /photos inside the container. Keep /data and
+# /cache on the platform's normal persistent (local) storage — never on the NAS.
+#
+#   docker compose -f docker-compose.premounted.yml up -d --build
+
+services:
+  webphoto:
+    build: .
+    image: webphoto:latest
+    container_name: webphoto
+    restart: unless-stopped
+    ports:
+      - "${WEBPHOTO_PORT:-8080}:8080"
+    environment:
+      STORAGE_ROOT: /photos
+      CACHE_DIR: /cache
+      DATA_DIR: /data
+      ML_URL: "${ML_URL:-http://webphoto-ml:3003}"
+      ML_API_KEY: "${ML_API_KEY:-}"
+      # Match the owner of the files on the mounted share if uploads fail with
+      # "permission denied" (shown in Admin → Overview → NAS storage).
+      PUID: "${PUID:-1000}"
+      PGID: "${PGID:-1000}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
+      CACHE_MAX_MB: "${CACHE_MAX_MB:-5120}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-2048}"
+      VIDEO_CACHE_MB: "${VIDEO_CACHE_MB:-10240}"
+      FACES: "${FACES:-true}"
+      MAP_TILE_URL: "${MAP_TILE_URL:-}"
+      MAP_ATTRIBUTION: "${MAP_ATTRIBUTION:-}"
+    volumes:
+      # Replace with the path where the platform mounts your NAS share on the host,
+      # or delete this line if the platform attaches the mount to /photos itself.
+      - ${NAS_MOUNT_PATH:-/mnt/nas/photos}:/photos
+      - webphoto-cache:/cache
+      - webphoto-data:/data
+
+
+  # Local AI for smart search. Optional: remove this service (and ML_URL) to disable.
+  webphoto-ml:
+    build: ./ml
+    image: webphoto-ml:latest
+    container_name: webphoto-ml
+    restart: unless-stopped
+    environment:
+      ML_API_KEY: "${ML_API_KEY:-}"
+      # Faster on weak CPUs: Xenova/clip-vit-base-patch32 (less accurate)
+      ML_MODEL: "${ML_MODEL:-Xenova/clip-vit-base-patch16}"
+    volumes:
+      - webphoto-models:/models
+    # No ports published: only WebPhoto talks to it over the compose network.
+
+volumes:
+  webphoto-cache:
+  webphoto-data:
+  webphoto-models:

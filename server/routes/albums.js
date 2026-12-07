@@ -1,0 +1,279 @@
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import { db, now, newId, audit, httpError } from '../db.js';
+import { requireAuth, hashPassword } from '../auth.js';
+import { photoSummary, getViewablePhoto, sendZip } from '../library.js';
+
+const r = Router();
+r.use(requireAuth);
+
+export function albumAccess(albumId, user) {
+  const album = db.prepare('SELECT * FROM albums WHERE id = ?').get(albumId);
+  if (!album) return null;
+  if (album.owner_id === user.id) return { album, role: 'owner' };
+  const m = db.prepare('SELECT role FROM album_members WHERE album_id = ? AND user_id = ?').get(albumId, user.id);
+  return m ? { album, role: m.role } : null;
+}
+function requireAlbum(id, user, roles = ['owner', 'contributor', 'viewer']) {
+  const acc = albumAccess(id, user);
+  if (!acc) throw httpError(404, 'Album not found');
+  if (!roles.includes(acc.role)) throw httpError(403, 'You do not have permission to do that');
+  return acc;
+}
+
+const ALBUM_COLS = `a.*, u.display_name AS owner_name,
+  (SELECT COUNT(*) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS photo_count,
+  (SELECT MIN(p.taken_at) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS first_at,
+  (SELECT MAX(p.taken_at) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS last_at`;
+
+function coverOf(a) {
+  let c = a.cover_photo_id && db.prepare('SELECT id, version FROM photos WHERE id = ? AND deleted_at IS NULL').get(a.cover_photo_id);
+  if (!c) {
+    c = db.prepare(`SELECT p.id, p.version FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
+      WHERE ap.album_id = ? AND p.deleted_at IS NULL ORDER BY p.taken_at DESC LIMIT 1`).get(a.id);
+  }
+  return c || null;
+}
+
+export function albumJson(a, role) {
+  const cover = coverOf(a);
+  const out = {
+    id: a.id,
+    title: a.title,
+    description: a.description,
+    ownerName: a.owner_name,
+    role,
+    count: a.photo_count ?? 0,
+    firstAt: a.first_at,
+    lastAt: a.last_at,
+    cover: cover ? { id: cover.id, version: cover.version } : null,
+    visibility: a.visibility,
+    createdAt: a.created_at,
+    updatedAt: a.updated_at,
+  };
+  if (role === 'owner') {
+    Object.assign(out, {
+      shareToken: a.share_token,
+      hasPassword: !!a.share_password_hash,
+      expiresAt: a.share_expires_at,
+      allowDownload: !!a.allow_download,
+      memberCount: db.prepare('SELECT COUNT(*) AS n FROM album_members WHERE album_id = ?').get(a.id).n,
+    });
+  }
+  return out;
+}
+
+const loadAlbumRow = (id) => db.prepare(`SELECT ${ALBUM_COLS} FROM albums a JOIN users u ON u.id = a.owner_id WHERE a.id = ?`).get(id);
+
+r.get('/', (req, res) => {
+  const rows = db.prepare(`SELECT ${ALBUM_COLS}, CASE WHEN a.owner_id = ? THEN 'owner' ELSE m.role END AS my_role
+    FROM albums a JOIN users u ON u.id = a.owner_id
+    LEFT JOIN album_members m ON m.album_id = a.id AND m.user_id = ?
+    WHERE a.owner_id = ? OR m.user_id IS NOT NULL
+    ORDER BY a.updated_at DESC`).all(req.user.id, req.user.id, req.user.id);
+  res.json({ albums: rows.map((a) => albumJson(a, a.my_role)) });
+});
+
+r.post('/', (req, res) => {
+  const title = String(req.body?.title || '').trim().slice(0, 120);
+  if (!title) throw httpError(400, 'Album title is required');
+  const id = newId();
+  const t = now();
+  db.prepare('INSERT INTO albums (id, owner_id, title, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, req.user.id, title, req.body?.description ? String(req.body.description).slice(0, 2000) : null, t, t);
+  addPhotos(id, req.user, req.body?.photoIds);
+  audit(req, 'album_created', title);
+  res.status(201).json({ album: albumJson(loadAlbumRow(id), 'owner') });
+});
+
+function addPhotos(albumId, user, ids) {
+  if (!Array.isArray(ids) || !ids.length) return 0;
+  const ins = db.prepare('INSERT OR IGNORE INTO album_photos (album_id, photo_id, added_by, added_at) VALUES (?, ?, ?, ?)');
+  const own = db.prepare('SELECT id FROM photos WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0');
+  let n = 0;
+  db.transaction(() => {
+    for (const pid of ids.slice(0, 5000)) if (own.get(String(pid), user.id)) n += ins.run(albumId, String(pid), user.id, now()).changes;
+  })();
+  db.prepare('UPDATE albums SET updated_at = ? WHERE id = ?').run(now(), albumId);
+  return n;
+}
+
+r.get('/:id', (req, res) => {
+  const { role } = requireAlbum(req.params.id, req.user);
+  const a = loadAlbumRow(req.params.id);
+  const photos = db.prepare(`SELECT p.*, ap.added_by,
+      (SELECT COUNT(*) FROM likes l WHERE l.album_id = ap.album_id AND l.photo_id = p.id) AS like_count,
+      (SELECT COUNT(*) FROM likes l WHERE l.album_id = ap.album_id AND l.photo_id = p.id AND l.user_id = ?) AS liked,
+      (SELECT COUNT(*) FROM comments c WHERE c.album_id = ap.album_id AND c.photo_id = p.id) AS comment_count
+    FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
+    WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY p.taken_at ASC, p.id ASC`).all(req.user.id, a.id);
+  const activity = db.prepare('SELECT COUNT(*) AS n FROM comments WHERE album_id = ?').get(a.id).n;
+  res.json({
+    album: { ...albumJson(a, role), commentCount: activity },
+    photos: photos.map((p) => ({ ...photoSummary(p), addedBy: p.added_by, likes: p.like_count, liked: !!p.liked, comments: p.comment_count })),
+  });
+});
+
+r.patch('/:id', (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user, ['owner']);
+  const b = req.body || {};
+  const sets = ['updated_at = ?'], vals = [now()];
+  if ('title' in b) {
+    const t = String(b.title || '').trim().slice(0, 120);
+    if (!t) throw httpError(400, 'Album title is required');
+    sets.push('title = ?'); vals.push(t);
+  }
+  if ('description' in b) { sets.push('description = ?'); vals.push(b.description ? String(b.description).slice(0, 2000) : null); }
+  if ('coverPhotoId' in b) {
+    const ok = !b.coverPhotoId || db.prepare('SELECT 1 FROM album_photos WHERE album_id = ? AND photo_id = ?').get(album.id, b.coverPhotoId);
+    if (!ok) throw httpError(400, 'Cover must be a photo in this album');
+    sets.push('cover_photo_id = ?'); vals.push(b.coverPhotoId || null);
+  }
+  db.prepare(`UPDATE albums SET ${sets.join(', ')} WHERE id = ?`).run(...vals, album.id);
+  res.json({ album: albumJson(loadAlbumRow(album.id), 'owner') });
+});
+
+r.delete('/:id', (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user, ['owner']);
+  db.prepare('DELETE FROM albums WHERE id = ?').run(album.id);
+  audit(req, 'album_deleted', album.title);
+  res.json({ ok: true });
+});
+
+r.post('/:id/photos', (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user, ['owner', 'contributor']);
+  const n = addPhotos(album.id, req.user, req.body?.ids);
+  res.json({ ok: true, added: n });
+});
+
+r.delete('/:id/photos', (req, res) => {
+  const { album, role } = requireAlbum(req.params.id, req.user, ['owner', 'contributor']);
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+  const stmt = role === 'owner'
+    ? db.prepare('DELETE FROM album_photos WHERE album_id = ? AND photo_id = ?')
+    : db.prepare('DELETE FROM album_photos WHERE album_id = ? AND photo_id = ? AND added_by = ?');
+  let n = 0;
+  db.transaction(() => { for (const id of ids) n += (role === 'owner' ? stmt.run(album.id, id) : stmt.run(album.id, id, req.user.id)).changes; })();
+  db.prepare('UPDATE albums SET updated_at = ? WHERE id = ?').run(now(), album.id);
+  res.json({ ok: true, removed: n });
+});
+
+r.put('/:id/sharing', async (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user, ['owner']);
+  const b = req.body || {};
+  const visibility = ['private', 'link', 'public'].includes(b.visibility) ? b.visibility : album.visibility;
+  let token = album.share_token;
+  if (visibility === 'private') token = null;
+  else if (!token || b.regenerate) token = crypto.randomBytes(18).toString('base64url');
+
+  let pwHash = album.share_password_hash;
+  if (b.password === null || b.password === '') pwHash = null;
+  else if (typeof b.password === 'string') {
+    if (b.password.length < 4) throw httpError(400, 'Share password must be at least 4 characters');
+    pwHash = await hashPassword(b.password);
+  }
+  const expires = 'expiresAt' in b ? (b.expiresAt ? +b.expiresAt : null) : album.share_expires_at;
+  const allowDownload = 'allowDownload' in b ? (b.allowDownload ? 1 : 0) : album.allow_download;
+
+  db.prepare(`UPDATE albums SET visibility = ?, share_token = ?, share_password_hash = ?, share_expires_at = ?, allow_download = ?, updated_at = ? WHERE id = ?`)
+    .run(visibility, token, pwHash, expires, allowDownload, now(), album.id);
+  audit(req, 'album_sharing', `${album.title}: ${visibility}${pwHash ? ' (password)' : ''}`);
+  res.json({ album: albumJson(loadAlbumRow(album.id), 'owner') });
+});
+
+r.get('/:id/members', (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user, ['owner']);
+  const members = db.prepare(`SELECT u.id, u.username, u.display_name, m.role FROM album_members m JOIN users u ON u.id = m.user_id
+    WHERE m.album_id = ? ORDER BY u.display_name`).all(album.id);
+  res.json({ members: members.map((m) => ({ userId: m.id, username: m.username, displayName: m.display_name, role: m.role })) });
+});
+
+r.put('/:id/members', (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user, ['owner']);
+  const list = Array.isArray(req.body?.members) ? req.body.members : [];
+  db.transaction(() => {
+    db.prepare('DELETE FROM album_members WHERE album_id = ?').run(album.id);
+    const ins = db.prepare('INSERT OR REPLACE INTO album_members (album_id, user_id, role) VALUES (?, ?, ?)');
+    for (const m of list) {
+      const uid = +m.userId;
+      if (!uid || uid === req.user.id) continue;
+      if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(uid)) continue;
+      ins.run(album.id, uid, m.role === 'contributor' ? 'contributor' : 'viewer');
+    }
+  })();
+  audit(req, 'album_members', `${album.title}: ${list.length} members`);
+  res.json({ ok: true });
+});
+
+// ---- Comments & likes (everyone with access to the album can take part) ----
+const commentJson = (c) => ({ id: c.id, photoId: c.photo_id, userId: c.user_id, userName: c.display_name, body: c.body, createdAt: c.created_at, photoVersion: c.version ?? null });
+const inAlbum = (albumId, photoId) => db.prepare(`SELECT 1 FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
+  WHERE ap.album_id = ? AND ap.photo_id = ? AND p.deleted_at IS NULL AND p.locked = 0`).get(albumId, photoId);
+
+r.get('/:id/activity', (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user);
+  const comments = db.prepare(`SELECT c.*, u.display_name, p.version FROM comments c JOIN users u ON u.id = c.user_id
+    LEFT JOIN photos p ON p.id = c.photo_id WHERE c.album_id = ? ORDER BY c.created_at DESC LIMIT 300`).all(album.id);
+  const likes = db.prepare(`SELECT l.photo_id, l.created_at, u.display_name, l.user_id, p.version FROM likes l JOIN users u ON u.id = l.user_id
+    JOIN photos p ON p.id = l.photo_id WHERE l.album_id = ? ORDER BY l.created_at DESC LIMIT 300`).all(album.id);
+  res.json({
+    comments: comments.map(commentJson),
+    likes: likes.map((l) => ({ photoId: l.photo_id, userId: l.user_id, userName: l.display_name, createdAt: l.created_at, photoVersion: l.version })),
+  });
+});
+
+r.get('/:id/photos/:pid/social', (req, res) => {
+  const { album, role } = requireAlbum(req.params.id, req.user);
+  if (!inAlbum(album.id, req.params.pid)) throw httpError(404, 'Photo not found in this album');
+  const likes = db.prepare(`SELECT u.id, u.display_name FROM likes l JOIN users u ON u.id = l.user_id
+    WHERE l.album_id = ? AND l.photo_id = ? ORDER BY l.created_at`).all(album.id, req.params.pid);
+  const comments = db.prepare(`SELECT c.*, u.display_name FROM comments c JOIN users u ON u.id = c.user_id
+    WHERE c.album_id = ? AND c.photo_id = ? ORDER BY c.created_at`).all(album.id, req.params.pid);
+  res.json({
+    likes: likes.map((u) => ({ userId: u.id, userName: u.display_name })),
+    liked: likes.some((u) => u.id === req.user.id),
+    comments: comments.map(commentJson),
+    canModerate: role === 'owner',
+  });
+});
+
+r.post('/:id/photos/:pid/like', (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user);
+  if (!inAlbum(album.id, req.params.pid)) throw httpError(404, 'Photo not found in this album');
+  const on = req.body?.liked !== false;
+  if (on) db.prepare('INSERT OR IGNORE INTO likes (album_id, photo_id, user_id, created_at) VALUES (?, ?, ?, ?)').run(album.id, req.params.pid, req.user.id, now());
+  else db.prepare('DELETE FROM likes WHERE album_id = ? AND photo_id = ? AND user_id = ?').run(album.id, req.params.pid, req.user.id);
+  const count = db.prepare('SELECT COUNT(*) AS n FROM likes WHERE album_id = ? AND photo_id = ?').get(album.id, req.params.pid).n;
+  res.json({ liked: on, count });
+});
+
+r.post('/:id/comments', (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user);
+  const body = String(req.body?.body || '').trim().slice(0, 2000);
+  if (!body) throw httpError(400, 'Write a comment first');
+  const photoId = req.body?.photoId ? String(req.body.photoId) : null;
+  if (photoId && !inAlbum(album.id, photoId)) throw httpError(404, 'Photo not found in this album');
+  const info = db.prepare('INSERT INTO comments (album_id, photo_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)').run(album.id, photoId, req.user.id, body, now());
+  db.prepare('UPDATE albums SET updated_at = ? WHERE id = ?').run(now(), album.id);
+  const c = db.prepare('SELECT c.*, u.display_name FROM comments c JOIN users u ON u.id = c.user_id WHERE c.id = ?').get(info.lastInsertRowid);
+  res.status(201).json({ comment: commentJson(c) });
+});
+
+r.delete('/:id/comments/:cid', (req, res) => {
+  const { album, role } = requireAlbum(req.params.id, req.user);
+  const c = db.prepare('SELECT * FROM comments WHERE id = ? AND album_id = ?').get(+req.params.cid, album.id);
+  if (!c) throw httpError(404, 'Comment not found');
+  if (c.user_id !== req.user.id && role !== 'owner') throw httpError(403, 'You can only delete your own comments');
+  db.prepare('DELETE FROM comments WHERE id = ?').run(c.id);
+  res.json({ ok: true });
+});
+
+r.post('/:id/zip', async (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user);
+  const ids = db.prepare(`SELECT p.id FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
+    WHERE ap.album_id = ? AND p.deleted_at IS NULL ORDER BY p.taken_at`).all(album.id);
+  const photos = ids.map(({ id }) => getViewablePhoto(id, req.user));
+  await sendZip(res, photos, `${album.title}.zip`);
+});
+
+export default r;

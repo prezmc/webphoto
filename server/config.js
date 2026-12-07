@@ -1,0 +1,57 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+const env = process.env;
+const num = (v, d) => (v !== undefined && v !== '' && Number.isFinite(+v) ? +v : d);
+
+export const config = {
+  appName: env.APP_NAME || 'WebPhoto',
+  version: '1.0.0',
+  port: num(env.PORT, 8080),
+  host: env.HOST || '0.0.0.0',
+
+  // Originals live on the NAS (SMB/CIFS mount). Never put the database here.
+  storageRoot: path.resolve(env.STORAGE_ROOT || './data/photos'),
+  // Fast local disk for rendered thumbnails/previews.
+  cacheDir: path.resolve(env.CACHE_DIR || './data/cache'),
+  // SQLite database + secrets. Must be local disk (SQLite locking is unreliable over SMB).
+  dataDir: path.resolve(env.DATA_DIR || './data/db'),
+
+  cacheMaxBytes: num(env.CACHE_MAX_MB, 5120) * 1024 * 1024,
+  memCacheBytes: num(env.MEM_CACHE_MB, 128) * 1024 * 1024,
+  maxUploadBytes: num(env.MAX_UPLOAD_MB, 2048) * 1024 * 1024,
+  videoCacheBytes: num(env.VIDEO_CACHE_MB, 10240) * 1024 * 1024,
+  renderConcurrency: num(env.RENDER_CONCURRENCY, Math.max(2, Math.min(8, os.cpus().length))),
+
+  cookieSecure: env.COOKIE_SECURE === 'true',
+  sessionDays: num(env.SESSION_DAYS, 30),
+  trashDays: num(env.TRASH_DAYS, 30),
+  trustProxy: env.TRUST_PROXY ? (env.TRUST_PROXY === 'true' ? true : env.TRUST_PROXY) : false,
+  storageHealthIntervalMs: num(env.STORAGE_CHECK_SECONDS, 30) * 1000,
+
+  // Optional local ML service for smart (semantic) search. Empty = disabled.
+  mlUrl: (env.ML_URL || '').replace(/\/+$/, ''),
+  mlApiKey: env.ML_API_KEY || '',
+  mlConcurrency: num(env.ML_INDEX_CONCURRENCY, 2),
+  faceSearch: env.FACES !== 'false',
+
+  // Map tiles (the map view loads these in the browser). Any XYZ tile server works.
+  mapTileUrl: env.MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  mapAttribution: env.MAP_ATTRIBUTION || '© OpenStreetMap contributors',
+};
+
+fs.mkdirSync(config.dataDir, { recursive: true });
+fs.mkdirSync(path.join(config.cacheDir, 'tmp'), { recursive: true });
+
+// Persistent server secret (signs share-unlock cookies).
+const secretFile = path.join(config.dataDir, 'secret.key');
+if (env.APP_SECRET) {
+  config.secret = env.APP_SECRET;
+} else {
+  if (!fs.existsSync(secretFile)) {
+    fs.writeFileSync(secretFile, crypto.randomBytes(48).toString('hex'), { mode: 0o600 });
+  }
+  config.secret = fs.readFileSync(secretFile, 'utf8').trim();
+}

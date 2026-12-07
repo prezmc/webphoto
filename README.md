@@ -1,0 +1,257 @@
+# WebPhoto
+
+A self-hosted, Google Photos–style library that runs in a container and keeps
+your originals on a NAS over **SMB/CIFS**, with a two-tier render cache so
+browsing stays fast even when the NAS is slow (or briefly offline).
+
+## Features
+
+| Area | What you get |
+|---|---|
+| **Library** | Timeline grouped by day with a justified grid, infinite scroll, multi-select (click, shift-click range, select day, Ctrl/⌘-A), favorites, archive, trash with undo and auto-purge, search by file name, camera, lens, description, album or year |
+| **Upload** | Drag-and-drop anywhere or pick files, 3 parallel uploads with progress, SHA-256 de-duplication, EXIF capture date, camera and GPS extraction |
+| **Viewer** | Full-screen viewer, progressive loading, zoom and pan (click, wheel, drag), swipe on touch, slideshow, info panel (EXIF, map link, albums, NAS path), editable descriptions, keyboard shortcuts (← → F E I Space Del Esc) |
+| **Editing** | Non-destructive: crop with aspect presets, rotate, flip, brightness, contrast, saturation, warmth, 10 filters. The preview uses the same colour math as the server, so what you see is what you save. Originals are never modified, and you can revert at any time. |
+| **Sizing / export** | Download the original, or a rendered copy at full, 2048 px, 1080 px or a custom width, as JPEG, WebP, PNG or AVIF with adjustable quality. Albums and selections download as zip files. |
+| **Albums** | Create, rename, add descriptions, pick a cover, add from a picker or upload straight into an album |
+| **Sharing** | Each album can be **Private**, **Anyone with the link**, or **Public gallery** (listed on `/explore`). Links can have a password, an expiry date and a downloads on/off switch, and can be reset. You can also share with other users on the server as *viewer* or *contributor*. |
+| **Security** | bcrypt passwords, optional TOTP two-step sign-in (QR setup), HttpOnly SameSite session cookies stored hashed, session list with remote sign-out, rate-limited sign-in and share unlock, CSRF header check, strict CSP and Helmet headers, path-traversal guards, audit log. Public pages never expose GPS or NAS paths. |
+| **Smart search** | Local AI search: type “dog on the beach” or “snowy mountains” and get matching photos, even with no tags or captions. Runs fully offline in a separate `webphoto-ml` container using the CLIP model. Exact text matches (file name, camera, album) come first. |
+| **Formats** | JPEG, PNG, WebP, AVIF, GIF, TIFF, **HEIC/HEIF** (iPhone, decoded in-process) and **camera RAW** (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and more; embedded preview, or full decode with dcraw). Decoded sources are cached. |
+| **Video** | MP4, MOV, WebM, MKV, AVI, M4V, 3GP… Poster frames, duration, rotation and GPS from ffprobe; streaming with seeking; videos browsers can't play are converted to H.264 in the background and cached. Videos view and video search. |
+| **Places** | Map of everything with a location (Leaflet, clustered thumbnail markers), with an "In this area" grid that follows the map |
+| **People** | Local face detection and grouping (InsightFace in the `webphoto-ml` container). Name, merge, hide and fix groups; search by person name. |
+| **Memories** | "On this day" stories from earlier years and a daily "Revisit <month>", played as full-screen stories with a Ken Burns effect |
+| **Comments & likes** | In shared albums, members can like photos and comment on photos or the album; an Activity feed per album |
+| **Locked folder** | PIN-protected folder (bcrypt PIN, 10-minute unlock, rate limited). Locked items are hidden from the timeline, search, albums, map, memories and shares, and deleting them is permanent. |
+| **Auto-enhance** | One click picks brightness, contrast, warmth and saturation from the photo's histogram; it stays an ordinary, revertible edit |
+| **Phone backup** | WebDAV endpoint (`/dav`) with per-device app passwords for automatic background backup apps, browser backup of a folder with skip-already-uploaded, an installable PWA that accepts photos from the share sheet, and auto-import of watched NAS folders |
+| **Admin** | NAS health (online, read-only or offline, free space), cache stats and clear, user management (roles, disable, reset password or 2FA), in-place import of photos already on the NAS, audit log |
+| **Look** | Clean, modern UI with light and dark themes (follows the system setting), responsive down to phone size |
+
+## Architecture
+
+```
+ Browser ──HTTP──▶ Node.js (Express)
+                    ├── SQLite  (/data, local volume)  users, photos, albums, sessions, audit
+                    ├── Cache   (/cache, local volume) LRU disk cache + in-memory LRU
+                    │            └─ thumb / preview / full renders (WebP) via sharp/libvips
+                    └── NAS     (/photos, SMB/CIFS)    originals/<user>/<yyyy>/<mm>/<file>
+```
+
+* **Originals live on the NAS** under readable folders, so the share stays
+  browsable without WebPhoto.
+* **The database never goes on SMB.** SQLite locking over network filesystems
+  is unreliable, so `/data` is a local volume. Back it up along with the NAS.
+* **Caching:**
+  * Renders are keyed by photo and edit version, so edits invalidate cleanly
+    and HTTP responses can be `immutable`.
+  * The disk LRU is bounded by `CACHE_MAX_MB` and keeps its index across
+    restarts. A memory LRU (`MEM_CACHE_MB`) holds hot thumbnails.
+  * Identical in-flight renders are coalesced, and a concurrency queue
+    (`RENDER_CONCURRENCY`) protects the NAS.
+  * Thumbnails are rendered from the local upload temp file, so the NAS is
+    not read back right after an upload.
+* **NAS safety:** on first start WebPhoto writes a `.webphoto-storage` marker
+  to the share. If the share is not mounted, or a different one is, it goes
+  into storage-offline mode instead of writing into the container:
+  * uploads and edits pause and a banner is shown;
+  * cached photos stay viewable;
+  * it checks again every 30 s and recovers on its own.
+
+## Quick start (Docker)
+
+```bash
+cp .env.example .env      # set NAS_HOST, NAS_SHARE, NAS_USER, NAS_PASSWORD
+docker compose up -d --build
+```
+
+Open `http://<host>:8080` and create the administrator account.
+
+### SMB/CIFS options
+
+**Already mounted by your platform?** (for example a hosting panel's built-in
+SMB mount): mount the share at **`/photos`** in the container and keep `/data`
+and `/cache` on normal local persistent storage. Use
+`docker-compose.premounted.yml`, or in a platform UI just set:
+
+| Setting | Value |
+|---|---|
+| Image | `webphoto:latest` (built from this repo) |
+| Port | container `8080` |
+| NAS mount | your share → `/photos` (read-write) |
+| Volumes | `/data` and `/cache` on local persistent storage |
+| Env (if writes fail) | `PUID` / `PGID` = owner uid/gid of the mounted files |
+
+On first start WebPhoto writes a `.webphoto-storage` marker to the share. If
+the platform later starts the container before the mount is ready, WebPhoto
+waits in storage-offline mode and recovers on the next 30-second check, so it
+never writes into the empty mount point. Admin → Overview shows the storage
+status, including permission problems.
+
+Other ways to connect the share:
+
+1. **Docker CIFS volume (recommended)**, in `docker-compose.yml`. Docker mounts
+   `//NAS_HOST/NAS_SHARE` at `/photos`, and the container needs no extra
+   privileges. Notes:
+   * Use the NAS IP address if name resolution fails.
+   * Avoid commas in the password.
+   * Set `SMB_VERSION` to `2.1` or `1.0` for old devices.
+2. **Mount inside the container**, in `docker-compose.smb-direct.yml`. The
+   entrypoint mounts the share with `mount.cifs`, using a temporary
+   credentials file, then drops to the unprivileged `node` user. This needs
+   `cap_add: SYS_ADMIN, DAC_READ_SEARCH`.
+3. **Host mount**: mount the share on the host (for example in `/etc/fstab`)
+   and bind it in with `- /mnt/nas/photos:/photos`.
+
+The app runs as UID/GID 1000 inside the container, and the CIFS options map
+the share's files to that user.
+
+### HTTPS / reverse proxy
+
+Put WebPhoto behind Caddy, Traefik or nginx with TLS, then set
+`COOKIE_SECURE=true` (Secure cookies and HSTS) and `TRUST_PROXY=1`, so that
+rate limits and the audit log see real client IPs. For large uploads, raise the
+proxy body size limit to match `MAX_UPLOAD_MB`, for example
+`client_max_body_size 2g`, and turn off request buffering for `/dav` and
+`/api/photos/upload` (nginx: `proxy_request_buffering off;`). WebDAV also needs
+the proxy to pass the `PROPFIND`, `PROPPATCH`, `MKCOL`, `MOVE` and `COPY`
+methods and the `Destination`/`Depth` headers through unchanged.
+
+### Importing an existing photo collection
+
+Go to **Admin → Import**, enter a folder relative to the share root (for
+example `Pictures/2019`) and choose whose library it belongs to:
+
+* Files are indexed in place; they are not moved or copied.
+* Thumbnails are pre-generated.
+* Deleting an imported photo in WebPhoto removes it only from the library,
+  never from the NAS.
+
+## Configuration
+
+All settings are environment variables; see `.env.example`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `STORAGE_ROOT` | `/photos` | NAS mount point for originals |
+| `CACHE_DIR` | `/cache` | Render cache (local disk or tmpfs) |
+| `DATA_DIR` | `/data` | SQLite database and server secret |
+| `CACHE_MAX_MB` / `MEM_CACHE_MB` | `5120` / `128` | Cache budgets |
+| `RENDER_CONCURRENCY` | CPU count (≤ 8) | Parallel renders |
+| `MAX_UPLOAD_MB` | `2048` | Per-file upload limit |
+| `VIDEO_CACHE_MB` | `10240` | Space for H.264 copies of videos browsers can't play |
+| `FACES` | `true` | Face grouping (needs the ML service) |
+| `MAP_TILE_URL` / `MAP_ATTRIBUTION` | OpenStreetMap | Tile server for the Places map |
+| `TRASH_DAYS` | `30` | Auto-purge of trashed photos |
+| `SESSION_DAYS` | `30` | Sliding session lifetime |
+| `COOKIE_SECURE`, `TRUST_PROXY` | `false` | Set when served over HTTPS behind a proxy |
+| `APP_SECRET` | generated | Signs share-unlock cookies (stored in `/data/secret.key` otherwise) |
+| `ML_URL` | empty (off); compose sets `http://webphoto-ml:3003` | Smart-search ML service |
+| `ML_API_KEY` | empty | Shared secret with the ML service |
+| `ML_INDEX_CONCURRENCY` | `2` | Photos embedded in parallel |
+| `ML_MODEL` (ML container) | `Xenova/clip-vit-base-patch16` | CLIP model |
+
+## Local development
+
+```bash
+npm install
+npm run dev        # http://localhost:8080; data goes in ./data
+```
+
+## Smart search (local AI)
+
+Smart search runs entirely on your own hardware. No photo or query leaves
+your network.
+
+* **How it works.**
+  * The `webphoto-ml` container runs the CLIP model on the CPU (ONNX Runtime).
+  * WebPhoto sends each photo's thumbnail to it once and gets back a
+    512-number "embedding". Embeddings are stored in the database on `/data`.
+  * When you search, your text is turned into an embedding and compared with
+    every photo.
+  * Edited photos are re-indexed automatically.
+* **Models.**
+  * `Xenova/clip-vit-base-patch16` is the default and the more accurate one
+    (about 600 MB).
+  * `Xenova/clip-vit-base-patch32` is about 2× faster and a bit less accurate.
+    Set it with `ML_MODEL`, then use **Admin → Smart search → Rebuild index**.
+* **Resources.**
+  * Expect 1–2 GB of RAM in the ML container.
+  * Indexing takes roughly 50–200 ms per photo on a modern CPU, so 10,000 photos
+    take about 10–30 minutes, once.
+  * Progress is shown under **Admin → Overview**.
+* **First start.**
+  * The model downloads from Hugging Face into the `webphoto-models` volume.
+  * For a server with no internet access, bake it into the image instead:
+    `docker build --build-arg BAKE_MODEL=true -t webphoto-ml:latest ml/`
+* **On tainerhub (or any platform that runs containers separately).**
+  * Deploy `ml/` as a second container.
+  * Point WebPhoto's `ML_URL` at it, for example `http://webphoto-ml:3003`.
+    Both containers must share a network.
+  * Set the same `ML_API_KEY` on both containers if anything else can reach the
+    ML container.
+* **Turning it off.** Remove the `webphoto-ml` service and set `ML_URL=` to
+  empty. Search falls back to plain text matching.
+
+## Phone auto-backup
+
+WebPhoto offers a WebDAV server at `/dav`, which the common photo-backup apps
+can upload to in the background:
+
+1. In WebPhoto go to **Backup → Add phone** and create an app password for the
+   device. It is shown once; it can't sign in to the web app and can be revoked
+   at any time.
+2. In the backup app (for example **PhotoSync** on iOS and Android,
+   **FolderSync** or **Autosync** on Android), add a WebDAV target:
+   * URL: `https://photos.example.com/dav/`
+   * User: your WebPhoto user name. Password: the app password.
+3. Turn on auto-transfer. Uploads go through the normal import: duplicates are
+   skipped, dates and GPS come from the file, and videos are processed.
+
+Notes:
+
+* Deleting files in the backup app's WebDAV view never deletes photos from the
+  library; the DAV folder tree is only a listing of what was uploaded.
+* Use HTTPS (see the reverse-proxy section). Phones won't keep backing up
+  reliably to a plain-HTTP address, and app passwords travel with every request.
+* The web app is an installable PWA. On Android, "Share → WebPhoto" sends photos
+  straight to the Backup page. The browser backup on that page hashes files
+  locally and uploads only the ones the library doesn't have.
+* **Auto-import folders** (Admin → Import) re-scan NAS folders on
+  a schedule. Point one at the folder your phone's NAS app already syncs to.
+
+## Faces, map and privacy
+
+* **Faces.** Detection and grouping run entirely in the `webphoto-ml`
+  container (InsightFace `buffalo_l`: SCRFD detection + ArcFace embeddings,
+  about 190 MB, downloaded on first start or baked in with `BAKE_MODEL=true`).
+  Groups are shown once a face appears in two or more photos. The `buffalo_l`
+  weights are licensed by InsightFace for **non-commercial use only**; set
+  `FACES=false` to switch the feature off.
+* **Map tiles** are loaded by the viewer's browser from `MAP_TILE_URL`
+  (OpenStreetMap by default). The tile server sees which map areas are viewed
+  and the viewer's IP, never photos or exact photo coordinates. For heavy use,
+  or to keep this inside your network, run your own tile server and point
+  `MAP_TILE_URL` at it. Public shared pages never show a map or GPS.
+* **Locked folder.** Set a PIN under Locked folder (your account password is
+  required). Locked photos live on the NAS like any other photo; the lock hides
+  them inside WebPhoto and is not file encryption.
+
+## Backups
+
+* Back up `/data`, which holds the database: albums, edits, users and sharing.
+* Your NAS holds the originals.
+* `/cache` can always be thrown away.
+
+## Limits and roadmap
+
+* Not built yet: Live Photos (the still and its video clip are imported as two
+  items), "find similar photos" and duplicate detection (the smart-search
+  embeddings could support both), shared partner libraries, and printing.
+* Videos can't be edited: crop, adjustments, filters and auto-enhance apply to
+  photos only.
+* RAW files without dcraw use the camera's embedded JPEG preview, which on some
+  older cameras is smaller than full resolution.
+* Face grouping needs a moderately powerful CPU for large libraries; indexing
+  runs in the background, one photo at a time.

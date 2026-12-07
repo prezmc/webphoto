@@ -1,0 +1,78 @@
+// Pages that work without signing in: shared album links and the public gallery.
+import { h, icon, toastError, plural, dateRange, downloadUrl, initials } from '../ui.js';
+import { get, post, shareUrls } from '../api.js';
+import { PhotoGrid } from '../components/grid.js';
+import { openViewer } from '../components/viewer.js';
+
+function topbar(app, user, extra) {
+  return h('header.public-top',
+    h('a.brand', { href: '/explore', 'data-link': '' }, h('div.logo'), app.appName),
+    h('div.spacer'), extra,
+    user ? h('a.btn.sm', { href: '/', 'data-link': '' }, 'Open library') : h('a.btn.sm', { href: '/login', 'data-link': '' }, 'Sign in'));
+}
+
+export async function shareView(root, app, token) {
+  const main = h('main.public-main');
+  root.append(h('div', topbar(app, app.user), main));
+  let data;
+  try {
+    data = await get(`/api/public/albums/${token}`);
+  } catch (e) {
+    if (e.data?.needPassword) return passwordGate(main, e.data, token, () => { root.replaceChildren(); shareView(root, app, token); });
+    main.append(h('div.empty', h('div.art', icon('link')), h('h2', e.status === 410 ? 'Link expired' : 'Link unavailable'), h('p', e.message)));
+    return;
+  }
+  const { album, photos } = data;
+  document.title = `${album.title} · ${app.appName}`;
+  const urls = shareUrls(token);
+  const grid = new PhotoGrid({
+    urls, grouped: false, selectable: false, showFavorites: false,
+    onOpen: (i) => openViewer({ photos: grid.photos, index: i, urls, mode: 'public', allowDownload: album.allowDownload }),
+  });
+  grid.photos = photos;
+  main.append(
+    h('div.album-hero',
+      h('h1', album.title),
+      album.description ? h('p.desc', album.description) : null,
+      h('div.meta',
+        h('span.row', h('div.avatar', { style: { width: '26px', height: '26px', fontSize: '11px' } }, initials(album.ownerName)), album.ownerName),
+        h('span', plural(photos.length, 'photo')),
+        album.firstAt ? h('span', dateRange(album.firstAt, album.lastAt)) : null,
+        h('div.spacer'),
+        album.allowDownload && photos.length ? h('button.btn.sm', { onClick: () => downloadUrl(`/api/public/albums/${token}/zip`) }, icon('download'), 'Download all') : null)),
+    grid.el);
+  requestAnimationFrame(() => grid.render());
+}
+
+function passwordGate(main, info, token, onUnlocked) {
+  const input = h('input.input', { type: 'password', placeholder: 'Password', autocomplete: 'off' });
+  const err = h('div.form-error');
+  const form = h('form', {
+    onSubmit: async (e) => {
+      e.preventDefault();
+      err.textContent = '';
+      try { await post(`/api/public/albums/${token}/unlock`, { password: input.value }); onUnlocked(); } catch (x) { err.textContent = x.message; }
+    },
+  }, input, err, h('button.btn.primary', { type: 'submit' }, 'View album'));
+  main.append(h('div.auth-wrap', { style: { minHeight: 'calc(100vh - 64px)', background: 'none' } },
+    h('div.auth-card', h('div.logo'), h('h1', info.title || 'Protected album'), h('p.sub', `Shared by ${info.ownerName || 'someone'} · enter the password to view`), form)));
+  setTimeout(() => input.focus(), 50);
+}
+
+export async function exploreView(root, app) {
+  const main = h('main.public-main');
+  root.append(h('div', topbar(app, app.user), main));
+  main.append(h('div.page-head', h('div.grow', h('h1', 'Explore'), h('p', 'Public galleries shared on this server.'))));
+  try {
+    const { albums } = await get('/api/public/explore');
+    if (!albums.length) {
+      main.append(h('div.empty', h('div.art', icon('compass')), h('h2', 'No public galleries yet'), h('p', 'Albums set to “Public gallery” will appear here.')));
+      return;
+    }
+    main.append(h('div.album-grid', albums.map((a) => h('a.album-card', { href: `/s/${a.token}`, 'data-link': '', style: { color: 'inherit' } },
+      h('div.cover',
+        a.cover && !a.locked ? h('img', { src: shareUrls(a.token).img(a.cover, 'thumb'), alt: '', loading: 'lazy' }) : h('div.ph', icon(a.locked ? 'lock' : 'image'))),
+      h('h3', a.title),
+      h('div.meta', `${a.ownerName} · ${plural(a.count, 'photo')}`)))));
+  } catch (e) { toastError(e); }
+}

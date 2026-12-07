@@ -1,0 +1,7 @@
+node_modules
+ml/node_modules
+ml/models
+data
+.env
+.git
+*.log

@@ -1,0 +1,194 @@
+import { h, icon, toast, toastError, confirmDialog, promptDialog, plural, dateRange, popover, postDownload, openModal, relTime } from '../ui.js';
+import { get, post, patch, del, libraryUrls } from '../api.js';
+import { PhotoGrid } from '../components/grid.js';
+import { openViewer } from '../components/viewer.js';
+import { shareAlbumDialog, photoPicker, addToAlbumDialog } from '../components/dialogs.js';
+import { pickFiles, onUploaded } from '../components/upload.js';
+
+const VIS_BADGE = { link: ['link', 'Link'], public: ['globe', 'Public'] };
+
+function albumCard(a, ctx) {
+  const vis = VIS_BADGE[a.visibility];
+  return h('div.album-card', { onClick: () => ctx.navigate(`/albums/${a.id}`) },
+    h('div.cover',
+      a.cover ? h('img', { src: libraryUrls.img(a.cover, 'thumb'), alt: '', loading: 'lazy' }) : h('div.ph', icon('image')),
+      h('div.vis', vis ? h('span.badge', icon(vis[0]), vis[1]) : null, a.role === 'owner' && a.memberCount ? h('span.badge', icon('users'), a.memberCount) : null)),
+    h('h3', a.title),
+    h('div.meta', [plural(a.count, 'item'), a.role !== 'owner' ? `Shared by ${a.ownerName}` : dateRange(a.firstAt, a.lastAt)].filter(Boolean).join(' · ')));
+}
+
+export async function albumsView(ctx) {
+  const wrap = h('div');
+  ctx.content.append(h('div.page-head',
+    h('div.grow', h('h1', 'Albums'), h('p', 'Organise, share and publish collections.')),
+    h('button.btn.primary', { onClick: createAlbum }, icon('plus'), 'New album')), wrap);
+
+  async function createAlbum() {
+    const title = await promptDialog({ title: 'New album', label: 'Title', placeholder: 'Summer in Lisbon', confirmLabel: 'Create' });
+    if (!title) return;
+    try { const { album } = await post('/api/albums', { title }); ctx.navigate(`/albums/${album.id}`); } catch (e) { toastError(e); }
+  }
+
+  try {
+    const { albums } = await get('/api/albums');
+    const mine = albums.filter((a) => a.role === 'owner');
+    const shared = albums.filter((a) => a.role !== 'owner');
+    if (!albums.length) {
+      wrap.append(h('div.empty', h('div.art', icon('album')), h('h2', 'No albums yet'), h('p', 'Group photos into albums to share them with family, friends or the world.'),
+        h('button.btn.primary', { onClick: createAlbum }, icon('plus'), 'Create an album')));
+      return;
+    }
+    wrap.append(h('div.album-grid',
+      h('div.album-card.album-new', { onClick: createAlbum }, h('div.cover', icon('plus')), h('h3', 'New album'), h('div.meta', ' ')),
+      mine.map((a) => albumCard(a, ctx))));
+    if (shared.length) wrap.append(h('div.section-title', 'Shared with you'), h('div.album-grid', shared.map((a) => albumCard(a, ctx))));
+  } catch (e) { toastError(e); }
+}
+
+export async function albumView(ctx, id) {
+  let data;
+  try { data = await get(`/api/albums/${id}`); } catch (e) {
+    ctx.content.append(h('div.empty', h('div.art', icon('album')), h('h2', 'Album not found'), h('p', e.message)));
+    return;
+  }
+  const { album } = data;
+  const owner = album.role === 'owner';
+  const canAdd = owner || album.role === 'contributor';
+  ctx.setDropTarget(canAdd ? { albumId: album.id } : null);
+
+  const grid = new PhotoGrid({
+    urls: libraryUrls, grouped: false, selectable: canAdd || true,
+    onOpen: (i) => openViewer({
+      photos: grid.photos, index: i, urls: libraryUrls, mode: 'album', userId: ctx.user.id, albumId: album.id,
+      onUpdate: (p) => { grid.tiles.delete(p.id); grid.render(); },
+      onRemove: () => grid.render(),
+      extraActions: (p, v) => [
+        owner && { icon: 'image', label: 'Use as album cover', onClick: () => patch(`/api/albums/${album.id}`, { coverPhotoId: p.id }).then(() => toast('Cover updated')).catch(toastError) },
+        (owner || p.addedBy === ctx.user.id) && { icon: 'x', label: 'Remove from album', onClick: async () => {
+          try { await del(`/api/albums/${album.id}/photos`, { ids: [p.id] }); v.remove([p.id]); toast('Removed from album'); } catch (e) { toastError(e); }
+        } },
+      ],
+    }),
+    onSelect: (ids) => showSelection(ids),
+  });
+  grid.photos = data.photos;
+
+  const titleEl = h('h1', { contentEditable: owner ? 'true' : 'false', spellcheck: false }, album.title);
+  const descEl = h('p.desc', { contentEditable: owner ? 'true' : 'false', 'data-placeholder': owner ? 'Add a description' : '' }, album.description || '');
+  if (owner) {
+    const saveField = (el, key) => {
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && key === 'title') { e.preventDefault(); el.blur(); } e.stopPropagation(); });
+      el.addEventListener('blur', async () => {
+        const v = el.textContent.trim();
+        if ((album[key] || '') === v) return;
+        if (key === 'title' && !v) { el.textContent = album.title; return; }
+        try { await patch(`/api/albums/${album.id}`, { [key]: v }); album[key] = v; toast('Saved'); } catch (e) { toastError(e); }
+      });
+    };
+    saveField(titleEl, 'title');
+    saveField(descEl, 'description');
+  }
+  const visBadge = h('span');
+  const drawBadge = () => {
+    const v = VIS_BADGE[album.visibility];
+    visBadge.replaceChildren(v ? h('span.badge.accent', icon(v[0]), v[1] === 'Public' ? 'Public gallery' : 'Shared via link') : h('span.badge', icon('lock'), 'Private'));
+  };
+  drawBadge();
+  const countEl = h('span');
+  const updateCount = () => { countEl.textContent = `${plural(grid.photos.length, 'item')} ${dateRange(album.firstAt, album.lastAt) ? `· ${dateRange(album.firstAt, album.lastAt)}` : ''}`; };
+  updateCount();
+
+  const moreBtn = h('button.icon-btn', { title: 'More' }, icon('more'));
+  moreBtn.addEventListener('click', () => popover(moreBtn, [
+    { icon: 'download', label: 'Download all', onClick: () => { postDownload(`/api/albums/${album.id}/zip`, {}); toast('Preparing zip…'); } },
+    album.shareToken && album.visibility !== 'private' && { icon: 'eye', label: 'View shared page', onClick: () => window.open(`/s/${album.shareToken}`, '_blank', 'noopener') },
+    owner && '-',
+    owner && { icon: 'trash', label: 'Delete album', danger: true, onClick: async () => {
+      if (!(await confirmDialog({ title: 'Delete this album?', message: 'Photos stay in your library — only the album is removed.', confirmLabel: 'Delete album', danger: true }))) return;
+      try { await del(`/api/albums/${album.id}`); toast('Album deleted'); ctx.navigate('/albums'); } catch (e) { toastError(e); }
+    } },
+  ]));
+
+  ctx.content.append(...[
+    h('div.album-hero',
+      h('div.row', { style: { marginBottom: '10px' } },
+        h('button.btn.sm.ghost', { onClick: () => ctx.navigate('/albums') }, icon('back'), 'Albums'),
+        h('div.spacer'),
+        canAdd ? h('button.btn', { onClick: addPhotos }, icon('image_plus'), 'Add photos') : null,
+        h('button.btn', { onClick: () => activityDialog() }, icon('comment'), album.commentCount ? `Activity · ${album.commentCount}` : 'Activity'),
+        owner ? h('button.btn.primary', { onClick: () => shareAlbumDialog(album, { onChange: drawBadge }) }, icon('share'), 'Share') : null,
+        moreBtn),
+      titleEl, descEl,
+      h('div.meta', countEl, visBadge, !owner ? h('span', `Shared by ${album.ownerName}`) : null)),
+    grid.photos.length ? null : h('div.empty', h('div.art', icon('image_plus')), h('h2', 'This album is empty'),
+      h('p', canAdd ? 'Add photos from your library or drop new ones here.' : 'Nothing has been added yet.'),
+      canAdd ? h('div.row', h('button.btn.primary', { onClick: addPhotos }, icon('image_plus'), 'Select photos'), h('button.btn', { onClick: () => pickFiles({ albumId: album.id }) }, icon('upload'), 'Upload')) : null),
+    grid.el].filter(Boolean));
+  requestAnimationFrame(() => grid.render());
+
+  async function activityDialog() {
+    const body = h('div.activity', h('div.loading-more', h('div.spinner')));
+    const input = h('textarea.input', { rows: 2, placeholder: 'Say something about this album…' });
+    input.addEventListener('keydown', (e) => e.stopPropagation());
+    const m = openModal({
+      title: 'Activity', size: 'wide', body: h('div.stack', body, input),
+      actions: [{ label: 'Close' }, { label: 'Post comment', primary: true, onClick: async () => {
+        if (!input.value.trim()) return false;
+        await post(`/api/albums/${album.id}/comments`, { body: input.value });
+        input.value = '';
+        await load();
+        return false;
+      } }],
+    });
+    async function load() {
+      const { comments, likes } = await get(`/api/albums/${album.id}/activity`);
+      const items = [
+        ...comments.map((c) => ({ t: c.createdAt, el: h('div.act',
+          c.photoId ? h('img.act-thumb', { src: libraryUrls.img({ id: c.photoId, version: c.photoVersion }, 'thumb'), alt: '', onClick: () => openPhoto(c.photoId) }) : h('div.act-ico', icon('comment')),
+          h('div.grow', h('div', h('b', c.userName), h('span.muted.small', ` · ${relTime(c.createdAt)}`)), h('div.cbody', c.body))) })),
+        ...likes.map((l) => ({ t: l.createdAt, el: h('div.act',
+          h('img.act-thumb', { src: libraryUrls.img({ id: l.photoId, version: l.photoVersion }, 'thumb'), alt: '', onClick: () => openPhoto(l.photoId) }),
+          h('div.grow', h('div', h('b', l.userName), ' liked a photo', h('span.muted.small', ` · ${relTime(l.createdAt)}`)))) })),
+      ].sort((a, b) => b.t - a.t);
+      body.replaceChildren(...(items.length ? items.map((x) => x.el) : [h('p.muted', 'No activity yet. Comments and likes from everyone in this album appear here.')]));
+    }
+    function openPhoto(id) {
+      const i = grid.photos.findIndex((p) => p.id === id);
+      if (i < 0) return;
+      m.close();
+      grid.onOpen(i);
+    }
+    load().catch(toastError);
+  }
+
+  async function addPhotos() {
+    const ids = await photoPicker({ title: `Add to “${album.title}”` });
+    if (!ids?.length) return;
+    try {
+      const r = await post(`/api/albums/${album.id}/photos`, { ids });
+      toast(`Added ${plural(r.added, 'photo')}`);
+      ctx.reload();
+    } catch (e) { toastError(e); }
+  }
+
+  function showSelection(ids) {
+    if (!ids.length) return ctx.setSelection(null);
+    const removable = ids.filter((id) => owner || grid.photos.find((p) => p.id === id)?.addedBy === ctx.user.id);
+    ctx.setSelection({
+      count: ids.length,
+      onClear: () => grid.clearSelection(),
+      onSelectAll: () => grid.selectAll(),
+      actions: [
+        { icon: 'image_plus', label: 'Add to another album', onClick: () => addToAlbumDialog(ids.filter((id) => grid.photos.find((p) => p.id === id)?.ownerId === ctx.user.id)) },
+        { icon: 'download', label: 'Download', onClick: () => { postDownload('/api/photos/zip', { ids: ids.join(',') }); toast('Preparing zip…'); } },
+        removable.length && { icon: 'x', label: 'Remove from album', onClick: async () => {
+          try { await del(`/api/albums/${album.id}/photos`, { ids: removable }); grid.remove(removable); updateCount(); toast(`Removed ${plural(removable.length, 'photo')}`); } catch (e) { toastError(e); }
+        } },
+      ].filter(Boolean),
+    });
+  }
+
+  const off = onUploaded((photo, info) => { if (info?.batchDone) ctx.reload(); });
+  ctx.onCleanup(() => { grid.destroy(); off(); });
+  ctx.onKey = (e) => { if (e.key === 'Escape' && grid.selected.size) { grid.clearSelection(); return true; } return false; };
+}

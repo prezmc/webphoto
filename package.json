@@ -1,0 +1,31 @@
+{
+  "name": "webphoto",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "WebPhoto — self-hosted photo library with NAS (SMB/CIFS) storage and smart caching",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "bcryptjs": "^3.0.2",
+    "better-sqlite3": "^12.2.0",
+    "cookie-parser": "^1.4.7",
+    "exifr": "^7.1.3",
+    "express": "^5.1.0",
+    "express-rate-limit": "^7.5.0",
+    "heic-decode": "^2.1.0",
+    "helmet": "^8.1.0",
+    "leaflet": "^1.9.4",
+    "leaflet.markercluster": "^1.5.3",
+    "multer": "^2.0.2",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.34.3"
+  }
+}

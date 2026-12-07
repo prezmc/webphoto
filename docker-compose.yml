@@ -1,0 +1,60 @@
+# WebPhoto — photo library with NAS (SMB/CIFS) storage.
+#
+#   cp .env.example .env   # fill in NAS_* values
+#   docker compose up -d --build
+#   open http://localhost:8080 and create the admin account
+#
+# Docker mounts the NAS share as a CIFS volume (no extra container privileges).
+# The SQLite database and the render cache stay on local volumes: SQLite must
+# never live on SMB, and the cache should be on fast local disk.
+
+services:
+  webphoto:
+    build: .
+    image: webphoto:latest
+    container_name: webphoto
+    restart: unless-stopped
+    ports:
+      - "${WEBPHOTO_PORT:-8080}:8080"
+    env_file: .env
+    environment:
+      STORAGE_ROOT: /photos
+      CACHE_DIR: /cache
+      DATA_DIR: /data
+      ML_URL: "${ML_URL:-http://webphoto-ml:3003}"
+      ML_API_KEY: "${ML_API_KEY:-}"
+    volumes:
+      - nas-photos:/photos
+      - webphoto-cache:/cache
+      - webphoto-data:/data
+    # Keep the cache in RAM-backed tmpfs instead? Replace webphoto-cache with:
+    #   - type: tmpfs
+    #     target: /cache
+    #     tmpfs: { size: 2147483648 }
+
+
+  # Local AI for smart search. Optional: remove this service (and ML_URL) to disable.
+  webphoto-ml:
+    build: ./ml
+    image: webphoto-ml:latest
+    container_name: webphoto-ml
+    restart: unless-stopped
+    environment:
+      ML_API_KEY: "${ML_API_KEY:-}"
+      # Faster on weak CPUs: Xenova/clip-vit-base-patch32 (less accurate)
+      ML_MODEL: "${ML_MODEL:-Xenova/clip-vit-base-patch16}"
+    volumes:
+      - webphoto-models:/models
+    # No ports published: only WebPhoto talks to it over the compose network.
+
+volumes:
+  nas-photos:
+    driver: local
+    driver_opts:
+      type: cifs
+      device: "//${NAS_HOST}/${NAS_SHARE}${NAS_SUBPATH:-}"
+      # uid/gid 1000 = the "node" user the app runs as inside the container.
+      o: "addr=${NAS_HOST},username=${NAS_USER},password=${NAS_PASSWORD},vers=${SMB_VERSION:-3.0},uid=1000,gid=1000,file_mode=0664,dir_mode=0775,iocharset=utf8,noserverino,nounix"
+  webphoto-cache:
+  webphoto-data:
+  webphoto-models:
