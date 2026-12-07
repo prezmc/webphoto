@@ -48,8 +48,8 @@ function link(still, clip) {
     db.prepare('UPDATE photos SET live_video_id = ? WHERE id = ?').run(clip.id, still.id);
     db.prepare('UPDATE photos SET live_photo_id = ?, locked = ?, deleted_at = NULL WHERE id = ?').run(still.id, still.locked, clip.id);
     // The clip belongs with the still: move any album membership over to it.
-    db.prepare(`INSERT OR IGNORE INTO album_photos (album_id, photo_id, added_by, added_at)
-      SELECT album_id, ?, added_by, added_at FROM album_photos WHERE photo_id = ?`).run(still.id, clip.id);
+    db.prepare(`INSERT OR IGNORE INTO album_photos (album_id, photo_id, added_by, added_at, position)
+      SELECT album_id, ?, added_by, added_at, position FROM album_photos WHERE photo_id = ?`).run(still.id, clip.id);
     db.prepare('DELETE FROM album_photos WHERE photo_id = ?').run(clip.id);
     db.prepare('UPDATE albums SET cover_photo_id = ? WHERE cover_photo_id = ?').run(still.id, clip.id);
   })();

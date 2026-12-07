@@ -26,6 +26,8 @@ export function inRange(t, { from, to }) {
 
 /** Sort and filter photos already loaded (albums, people, shared galleries). */
 export function sortPhotos(photos, st) {
+  // An album's own order: p.pos is each photo's place in it (set when the album loads or is rearranged).
+  if (st.sort === 'custom') return photos.filter((p) => inRange(p.takenAt, st)).sort((a, b) => (a.pos ?? Infinity) - (b.pos ?? Infinity));
   const key = st.sort === 'added' ? (p) => p.addedAt || 0 : (p) => p.takenAt || 0;
   const dir = st.sort === 'oldest' ? 1 : -1;
   return photos.filter((p) => inRange(p.takenAt, st))
@@ -96,7 +98,7 @@ export function sortLoaded(grid, { sorts = PHOTO_SORTS, defaultSort = 'newest', 
     if (groupable) grid.grouped = st.sort !== 'added';
     empty.classList.toggle('hidden', grid.photos.length > 0 || !pool.length);
     grid.render();
-    onApply?.({ shown: grid.photos.length, total: pool.length, filtered: !!(st.from || st.to) });
+    onApply?.({ shown: grid.photos.length, total: pool.length, filtered: !!(st.from || st.to), sort: st.sort });
   }
   const el = sortBar({ state: st, sorts, defaultSort, dates, onChange: (s) => { st = s; grid.clearSelection(); apply(); } });
   return { el, empty, apply };

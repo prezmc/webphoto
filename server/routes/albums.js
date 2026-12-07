@@ -23,6 +23,11 @@ function requireAlbum(id, user, roles = ['owner', 'contributor', 'viewer']) {
   return acc;
 }
 
+/** ORDER BY for an album's photos (album_photos ap JOIN photos p): hand-arranged, or newest first. */
+export const photoOrder = (a) => (a.custom_order
+  ? 'ap.position IS NULL, ap.position, ap.added_at, p.id'
+  : 'p.taken_at DESC, p.id DESC');
+
 const ALBUM_COLS = `a.*, COALESCE(u.display_name, 'Shared library') AS owner_name,
   (SELECT COUNT(*) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS photo_count,
   (SELECT MIN(p.taken_at) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS first_at,
@@ -50,6 +55,7 @@ export function albumJson(a, role) {
     lastAt: a.last_at,
     cover: cover ? { id: cover.id, version: cover.version } : null,
     visibility: a.visibility,
+    customOrder: !!a.custom_order,
     slug: a.visibility === 'public' ? a.slug : null,
     createdAt: a.created_at,
     updatedAt: a.updated_at,
@@ -148,7 +154,7 @@ r.get('/:id', (req, res) => {
       (SELECT COUNT(*) FROM likes l WHERE l.album_id = ap.album_id AND l.photo_id = p.id AND l.user_id = ?) AS liked,
       (SELECT COUNT(*) FROM comments c WHERE c.album_id = ap.album_id AND c.photo_id = p.id) AS comment_count
     FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
-    WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY p.taken_at DESC, p.id DESC`).all(req.user.id, a.id);
+    WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY ${photoOrder(a)}`).all(req.user.id, a.id);
   const activity = db.prepare('SELECT COUNT(*) AS n FROM comments WHERE album_id = ?').get(a.id).n;
   res.json({
     album: { ...albumJson(a, role), commentCount: activity },
@@ -199,6 +205,32 @@ r.delete('/:id/photos', (req, res) => {
   db.transaction(() => { for (const id of ids) n += (role === 'owner' ? stmt.run(album.id, id) : stmt.run(album.id, id, req.user.id)).changes; })();
   db.prepare('UPDATE albums SET updated_at = ? WHERE id = ?').run(now(), album.id);
   res.json({ ok: true, removed: n });
+});
+
+// Arrange the album by hand. ids: the photos in their new order (all of them, or a leading
+// part); photos not listed (added meanwhile, or hidden from this person) keep their order after them.
+r.put('/:id/order', (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user, ['owner', 'contributor']);
+  if (!Array.isArray(req.body?.ids)) throw httpError(400, 'ids must be a list of photo ids');
+  const current = db.prepare(`SELECT ap.photo_id FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
+    WHERE ap.album_id = ? ORDER BY ${photoOrder(album)}`).all(album.id).map((x) => x.photo_id);
+  const inAlbum = new Set(current);
+  const order = [...new Set(req.body.ids.slice(0, 100000).map(String))].filter((id) => inAlbum.has(id));
+  const listed = new Set(order);
+  for (const id of current) if (!listed.has(id)) order.push(id);
+  const set = db.prepare('UPDATE album_photos SET position = ? WHERE album_id = ? AND photo_id = ?');
+  db.transaction(() => {
+    order.forEach((id, i) => set.run(i + 1, album.id, id));
+    db.prepare('UPDATE albums SET custom_order = 1, updated_at = ? WHERE id = ?').run(now(), album.id);
+  })();
+  res.json({ ok: true, customOrder: true });
+});
+
+// Back to showing the album newest first. Arranging it again starts from that order.
+r.delete('/:id/order', (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user, ['owner', 'contributor']);
+  db.prepare('UPDATE albums SET custom_order = 0, updated_at = ? WHERE id = ?').run(now(), album.id);
+  res.json({ ok: true, customOrder: false });
 });
 
 r.put('/:id/sharing', async (req, res) => {

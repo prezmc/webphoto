@@ -161,8 +161,8 @@ export function resolveGroup(ownerId, keepId, trashIds) {
   db.transaction(() => {
     const k = { ...keep };
     for (const o of others) {
-      db.prepare(`INSERT OR IGNORE INTO album_photos (album_id, photo_id, added_by, added_at)
-        SELECT album_id, ?, added_by, added_at FROM album_photos WHERE photo_id = ?`).run(keep.id, o.id);
+      db.prepare(`INSERT OR IGNORE INTO album_photos (album_id, photo_id, added_by, added_at, position)
+        SELECT album_id, ?, added_by, added_at, position FROM album_photos WHERE photo_id = ?`).run(keep.id, o.id);
       if (o.favorite) k.favorite = 1;
       if (!k.description && o.description) k.description = o.description;
       if (k.gps_lat == null && o.gps_lat != null) { k.gps_lat = o.gps_lat; k.gps_lng = o.gps_lng; }

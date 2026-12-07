@@ -5,7 +5,7 @@ import { db, now, httpError, audit } from '../db.js';
 import { hmac, safeEqual, verifyPassword } from '../auth.js';
 import { beginAttempt, ipLimiter } from '../throttle.js';
 import { photoSummary, photoDetails, sendDerivative, sendOriginal, sendCleanOriginal, sendZip, sendVideo } from '../library.js';
-import { albumJson, shareMeta, ALBUM_CREATOR } from './albums.js';
+import { albumJson, shareMeta, ALBUM_CREATOR, photoOrder } from './albums.js';
 import path from 'node:path';
 import { secureFor } from '../proxy.js';
 
@@ -98,8 +98,9 @@ r.get('/g/:slug', (req, res) => {
 r.get('/albums/:token', (req, res) => {
   const a = loadShare(req.params.token);
   if (!isUnlocked(req, a)) return res.status(401).json({ error: 'Password required', needPassword: true, title: a.title, ownerName: a.owner_name });
+  // In the album's own order: arranged by hand, or newest first.
   const photos = db.prepare(`SELECT p.* FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
-    WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY p.taken_at DESC, p.id DESC`).all(a.id);
+    WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY ${photoOrder(a)}`).all(a.id);
   res.json({ album: publicAlbum(a), photos: photos.map((p) => publicPhoto(a, p)) });
 });
 

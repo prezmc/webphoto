@@ -145,10 +145,40 @@ export async function albumView(ctx, id) {
       ],
     }),
     onSelect: (ids) => showSelection(ids),
+    onReorder: (ids) => saveOrder(ids),
   });
+  // The server sends photos in the album's own order (arranged by hand, or newest first).
+  data.photos.forEach((p, i) => { p.pos = i; });
   grid.photos = data.photos;
-    let shownInfo = null;
-  const sorter = sortLoaded(grid, { sorts: PHOTO_SORTS, defaultSort: 'newest', onApply: (info) => { shownInfo = info; updateCount(); } });
+  let shownInfo = null;
+  // "Custom order": how the album has been arranged. Editors can pick it to start arranging.
+  const sorts = canAdd || album.customOrder ? [['custom', 'Custom order'], ...PHOTO_SORTS] : PHOTO_SORTS;
+  const dragHint = h('p.muted.small.sort-hint.hidden', icon('sort'), 'Drag photos to rearrange them (on a touch screen, touch and hold first). Or select photos and use Move to start / Move to end.');
+  const sorter = sortLoaded(grid, {
+    sorts, defaultSort: album.customOrder ? 'custom' : 'newest',
+    onApply: (info) => {
+      shownInfo = info;
+      updateCount();
+      // Rearranging works on the whole album, so not while a date range hides some of it.
+      grid.reorderable = canAdd && info.sort === 'custom' && !info.filtered && grid.photos.length > 1;
+      grid.el.classList.toggle('reorderable', grid.reorderable);
+      dragHint.classList.toggle('hidden', !grid.reorderable);
+    },
+  });
+
+  async function saveOrder(ids) {
+    ids.forEach((id, i) => { const p = grid.photos.find((x) => x.id === id); if (p) p.pos = i; });
+    try {
+      await put(`/api/albums/${album.id}/order`, { ids });
+      if (!album.customOrder) { album.customOrder = true; toast('Album order saved. Everyone now sees this order.'); }
+    } catch (e) { toastError(e); ctx.reload(); }
+  }
+  function moveSelected(ids, where) {
+    const s = new Set(ids);
+    const anchor = where === 'start' ? grid.photos.find((p) => !s.has(p.id))?.id ?? null : null;
+    grid.moveTo(ids, anchor);
+    grid.clearSelection();
+  }
 
   const titleEl = h('h1', { contentEditable: owner ? 'true' : 'false', spellcheck: false }, album.title);
   const descEl = h('p.desc', { contentEditable: owner ? 'true' : 'false', 'data-placeholder': owner ? 'Add a description' : '' }, album.description || '');
@@ -182,6 +212,10 @@ export async function albumView(ctx, id) {
   const moreBtn = h('button.icon-btn', { title: 'More' }, icon('more'));
   moreBtn.addEventListener('click', () => popover(moreBtn, [
     { icon: 'download', label: 'Download all', onClick: () => { postDownload(`/api/albums/${album.id}/zip`, {}); toast('Preparing zip…'); } },
+    canAdd && album.customOrder && { icon: 'sort', label: 'Show newest first again', onClick: async () => {
+      if (!(await confirmDialog({ title: 'Stop using the custom order?', message: 'Everyone will see this album newest first again. You can arrange it again any time: choose “Custom order” and drag photos.', confirmLabel: 'Newest first' }))) return;
+      try { await del(`/api/albums/${album.id}/order`); toast('Album shows newest first'); ctx.navigate(`/albums/${album.id}`); } catch (e) { toastError(e); }
+    } },
     album.shareToken && album.visibility !== 'private' && { icon: 'eye', label: 'View shared page', onClick: () => window.open(album.slug ? `/g/${album.slug}` : `/s/${album.shareToken}`, '_blank', 'noopener') },
     owner && '-',
     owner && { icon: 'trash', label: 'Delete album', danger: true, onClick: async () => {
@@ -204,7 +238,7 @@ export async function albumView(ctx, id) {
     grid.photos.length ? null : h('div.empty', h('div.art', icon('image_plus')), h('h2', 'This album is empty'),
       h('p', canAdd ? 'Add photos from your library or drop new ones here.' : 'Nothing has been added yet.'),
       canAdd ? h('div.row', h('button.btn.primary', { onClick: addPhotos }, icon('image_plus'), 'Select photos'), h('button.btn', { onClick: () => pickFiles({ albumId: album.id }) }, icon('upload'), 'Upload')) : null),
-    data.photos.length > 1 ? sorter.el : null, sorter.empty,
+    data.photos.length > 1 ? sorter.el : null, dragHint, sorter.empty,
     grid.el].filter(Boolean));
   requestAnimationFrame(() => grid.render());
 
@@ -263,6 +297,8 @@ export async function albumView(ctx, id) {
       actions: [
         { icon: 'image_plus', label: 'Add to another album', onClick: () => addToAlbumDialog(ids.filter((id) => canEdit(grid.photos.find((p) => p.id === id)?.ownerId, ctx.user.id))) },
         { icon: 'download', label: 'Download', onClick: () => { postDownload('/api/photos/zip', { ids: ids.join(',') }); toast('Preparing zip…'); } },
+        grid.reorderable && { icon: 'left', label: 'Move to start', onClick: () => moveSelected(ids, 'start') },
+        grid.reorderable && { icon: 'right', label: 'Move to end', onClick: () => moveSelected(ids, 'end') },
         removable.length && { icon: 'x', label: 'Remove from album', onClick: async () => {
           try { await del(`/api/albums/${album.id}/photos`, { ids: removable }); grid.remove(removable); updateCount(); toast(`Removed ${plural(removable.length, 'photo')}`); } catch (e) { toastError(e); }
         } },

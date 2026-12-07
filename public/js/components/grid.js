@@ -20,8 +20,11 @@ function justify(items, width, targetH) {
 }
 
 export class PhotoGrid {
-  constructor({ urls, grouped = true, selectable = true, showFavorites = true, onOpen, onSelect }) {
-    Object.assign(this, { urls, grouped, selectable, showFavorites, onOpen, onSelect });
+  constructor({ urls, grouped = true, selectable = true, showFavorites = true, onOpen, onSelect, onReorder }) {
+    Object.assign(this, { urls, grouped, selectable, showFavorites, onOpen, onSelect, onReorder });
+    // Set reorderable = true to let people drag photos into a new order; onReorder(ids) gets it.
+    this.reorderable = false;
+    this.drag = null;
     this.photos = [];
     this.tiles = new Map();
     this.selected = new Set();
@@ -29,6 +32,11 @@ export class PhotoGrid {
     this.width = 0;
     this.el = h('div.pgrid');
     this.el.addEventListener('click', (e) => this.onClick(e));
+    this.el.addEventListener('pointerdown', (e) => this.dragDown(e));
+    // While a touch drag is on, stop the page from scrolling under the finger (and the long-press menu).
+    this.el.addEventListener('touchmove', (e) => { if (this.drag?.active) e.preventDefault(); }, { passive: false });
+    this.el.addEventListener('contextmenu', (e) => { if (this.drag) e.preventDefault(); });
+    this.el.addEventListener('dragstart', (e) => { if (this.reorderable) e.preventDefault(); });
     this.ro = new ResizeObserver(() => {
       const w = this.el.clientWidth;
       if (w && Math.abs(w - this.width) > 1) { cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(() => this.render()); }
@@ -36,7 +44,7 @@ export class PhotoGrid {
     this.ro.observe(this.el);
   }
 
-  destroy() { this.ro.disconnect(); }
+  destroy() { this.dragEnd(false); this.ro.disconnect(); }
   set(photos) { this.photos = photos; this.render(); }
   append(more) { this.photos.push(...more); this.render(); }
   remove(ids) {
@@ -117,12 +125,14 @@ export class PhotoGrid {
     }
     this.el.replaceChildren(frag);
     this.el.classList.toggle('grid-selecting', this.selected.size > 0);
+    this.el.classList.toggle('reorderable', this.reorderable);
   }
 
   tile(p) {
     let t = this.tiles.get(p.id);
     if (!t) {
-      const img = h('img', { alt: '', loading: 'lazy', decoding: 'async', draggable: false });
+      const img = h('img', { alt: '', loading: 'lazy', decoding: 'async' });
+      img.draggable = false; // h() leaves out false attributes; a native image drag would end a reorder drag
       img.addEventListener('load', () => img.classList.add('loaded'), { once: true });
       img.src = this.urls.img(p, 'thumb');
       t = h('div.tile', { 'data-id': p.id },
@@ -185,4 +195,146 @@ export class PhotoGrid {
   emitSelect() { this.onSelect?.([...this.selected]); }
   clearSelection() { this.selected.clear(); this.anchor = null; this.refreshSelection(); }
   selectAll() { for (const p of this.photos) this.selected.add(p.id); this.refreshSelection(); }
+
+  // ---- Rearranging: drag with a mouse, or touch-and-hold then drag. Selected photos move together. ----
+
+  /** Put ids (in their current order) before the photo beforeId, or at the end when it's null. */
+  moveTo(ids, beforeId) {
+    const s = new Set(ids);
+    const moving = this.photos.filter((p) => s.has(p.id));
+    if (!moving.length) return;
+    const rest = this.photos.filter((p) => !s.has(p.id));
+    let i = beforeId == null ? rest.length : rest.findIndex((p) => p.id === beforeId);
+    if (i < 0) i = rest.length;
+    const next = [...rest.slice(0, i), ...moving, ...rest.slice(i)];
+    if (next.every((p, k) => p === this.photos[k])) return;
+    this.photos = next;
+    this.render();
+    this.onReorder?.(next.map((p) => p.id));
+  }
+
+  dragDown(e) {
+    if (!this.reorderable || this.drag || (e.pointerType === 'mouse' && e.button !== 0) || e.target.closest('.check')) return;
+    const tile = e.target.closest('.tile');
+    if (!tile) return;
+    const id = tile.dataset.id;
+    const d = this.drag = { id, tile, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse', active: false, pointerId: e.pointerId };
+    d.onMove = (ev) => this.dragMove(ev);
+    d.onUp = (ev) => { if (ev.pointerId === d.pointerId) this.dragEnd(ev.type === 'pointerup'); };
+    d.onKey = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); this.dragEnd(false); } };
+    window.addEventListener('pointermove', d.onMove);
+    window.addEventListener('pointerup', d.onUp);
+    window.addEventListener('pointercancel', d.onUp);
+    window.addEventListener('keydown', d.onKey, true);
+    // Touch: hold still briefly first, so a normal swipe still scrolls.
+    if (d.touch) d.timer = setTimeout(() => this.dragStart(), 350);
+  }
+
+  dragStart() {
+    const d = this.drag;
+    if (!d || d.active) return;
+    d.active = true;
+    d.ids = this.selected.has(d.id) ? this.photos.filter((p) => this.selected.has(p.id)).map((p) => p.id) : [d.id];
+    for (const id of d.ids) this.tiles.get(id)?.classList.add('dragging');
+    const r = d.tile.getBoundingClientRect();
+    const scale = Math.min(1, 140 / Math.max(r.width, r.height));
+    d.ghost = h('div.drag-ghost', { style: { width: `${r.width * scale}px`, height: `${r.height * scale}px` } },
+      h('img', { src: d.tile.querySelector('img')?.src || '', alt: '' }),
+      d.ids.length > 1 ? h('span.drag-count', d.ids.length) : null);
+    d.line = h('div.drop-line.hidden');
+    document.body.append(d.ghost, d.line);
+    document.body.classList.add('dragging-photos');
+    d.scroller = scrollParent(this.el);
+    navigator.vibrate?.(15);
+    this.dragPlace();
+    const tick = () => {
+      if (this.drag !== d) return;
+      const sr = d.scroller === document.scrollingElement ? { top: 0, bottom: innerHeight } : d.scroller.getBoundingClientRect();
+      const edge = 70;
+      const v = d.y < sr.top + edge ? -(sr.top + edge - d.y) : d.y > sr.bottom - edge ? d.y - (sr.bottom - edge) : 0;
+      if (v) { d.scroller.scrollTop += Math.max(-24, Math.min(24, v / 3)); this.dragPlace(); }
+      d.raf = requestAnimationFrame(tick);
+    };
+    d.raf = requestAnimationFrame(tick);
+  }
+
+  dragMove(e) {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    d.x = e.clientX; d.y = e.clientY;
+    if (!d.active) {
+      const far = Math.hypot(d.x - d.x0, d.y - d.y0) > (d.touch ? 10 : 6);
+      if (!far) return;
+      if (d.touch) return this.dragEnd(false); // moved before the hold: it's a scroll
+      this.dragStart();
+    }
+    e.preventDefault();
+    this.dragPlace();
+  }
+
+  /** Move the ghost under the pointer and work out where the photos would land. */
+  dragPlace() {
+    const d = this.drag;
+    d.ghost.style.transform = `translate(${d.x + 8}px, ${d.y + 8}px)`;
+    const tiles = [...this.el.querySelectorAll('.tile')];
+    let target = document.elementFromPoint(d.x, d.y)?.closest?.('.tile');
+    if (target && !this.el.contains(target)) target = null;
+    if (!target) {
+      // In a gap or beside a row: the nearest tile in the row under the pointer.
+      let best = null, bd = Infinity;
+      for (const t of tiles) {
+        const r = t.getBoundingClientRect();
+        if (d.y < r.top - 4 || d.y > r.bottom + 4) continue;
+        const dist = d.x < r.left ? r.left - d.x : d.x > r.right ? d.x - r.right : 0;
+        if (dist < bd) { bd = dist; best = t; }
+      }
+      target = best;
+    }
+    if (!target) {
+      // Above or below the photos.
+      const last = tiles[tiles.length - 1], first = tiles[0];
+      if (last && d.y > last.getBoundingClientRect().bottom) target = last;
+      else if (first && d.y < first.getBoundingClientRect().top) target = first;
+    }
+    if (!target) { d.before = undefined; d.line.classList.add('hidden'); return; }
+    const r = target.getBoundingClientRect();
+    const after = d.x > r.left + r.width / 2;
+    const idx = this.photos.findIndex((p) => p.id === target.dataset.id);
+    const moving = new Set(d.ids);
+    // The first photo after the drop point that isn't itself moving (null = the end).
+    let before = null;
+    for (let i = after ? idx + 1 : idx; i < this.photos.length; i++) if (!moving.has(this.photos[i].id)) { before = this.photos[i].id; break; }
+    d.before = before;
+    Object.assign(d.line.style, { left: `${(after ? r.right : r.left) - 2}px`, top: `${r.top}px`, height: `${r.height}px` });
+    d.line.classList.remove('hidden');
+  }
+
+  dragEnd(drop) {
+    const d = this.drag;
+    if (!d) return;
+    this.drag = null;
+    clearTimeout(d.timer);
+    cancelAnimationFrame(d.raf);
+    window.removeEventListener('pointermove', d.onMove);
+    window.removeEventListener('pointerup', d.onUp);
+    window.removeEventListener('pointercancel', d.onUp);
+    window.removeEventListener('keydown', d.onKey, true);
+    if (!d.active) return;
+    d.ghost.remove(); d.line.remove();
+    document.body.classList.remove('dragging-photos');
+    for (const id of d.ids) this.tiles.get(id)?.classList.remove('dragging');
+    // The click that ends a drag shouldn't open or select the photo.
+    const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+    window.addEventListener('click', swallow, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener('click', swallow, true), 300);
+    if (drop && d.before !== undefined) this.moveTo(d.ids, d.before);
+  }
+}
+
+function scrollParent(el) {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+  }
+  return document.scrollingElement;
 }

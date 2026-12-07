@@ -247,6 +247,10 @@ CREATE TRIGGER IF NOT EXISTS xmp_album_ren AFTER UPDATE OF title ON albums
 `);
 // Which photo details public/link viewers see (JSON; NULL = defaults).
 addColumn('albums', 'share_meta', 'TEXT');
+// Hand-arranged album order: album_photos.position (lower first; photos without one go
+// last, oldest-added first) is used once albums.custom_order is set.
+addColumn('album_photos', 'position', 'INTEGER');
+addColumn('albums', 'custom_order', 'INTEGER NOT NULL DEFAULT 0');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_slug ON albums(slug) WHERE slug IS NOT NULL');
 db.exec('CREATE INDEX IF NOT EXISTS idx_photos_gps ON photos(owner_id, gps_lat) WHERE gps_lat IS NOT NULL');
 // Security: TOTP replay guard + pending secret, recovery codes, passkeys, how a session signed in.
