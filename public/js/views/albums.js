@@ -49,7 +49,7 @@ export async function albumsView(ctx) {
     const list = h('div');
     // Select albums to change who can see them in one go.
     const selected = new Set();
-    let order = readSort(ALBUM_SORTS, 'recent');
+    let order = readSort(ALBUM_SORTS, 'newest');
     const sel = {
       has: (id) => selected.has(id),
       active: () => selected.size > 0,
@@ -115,7 +115,7 @@ export async function albumsView(ctx) {
         shared.length ? h('div.album-grid', shared.map((a) => albumCard(a, ctx))) : null].filter(Boolean));
       list.classList.toggle('albums-selecting', selected.size > 0);
     };
-    wrap.append(albums.length > 1 ? sortBar({ state: order, sorts: ALBUM_SORTS, defaultSort: 'recent', onChange: (st) => { order = st; draw(order); } }) : h('div'), list);
+    wrap.append(albums.length > 1 ? sortBar({ state: order, sorts: ALBUM_SORTS, defaultSort: 'newest', onChange: (st) => { order = st; draw(order); } }) : h('div'), list);
     draw(order);
   } catch (e) { toastError(e); }
 }
@@ -147,9 +147,8 @@ export async function albumView(ctx, id) {
     onSelect: (ids) => showSelection(ids),
   });
   grid.photos = data.photos;
-  // Oldest first by default: an album reads like a story.
-  let shownInfo = null;
-  const sorter = sortLoaded(grid, { sorts: PHOTO_SORTS, defaultSort: 'oldest', onApply: (info) => { shownInfo = info; updateCount(); } });
+    let shownInfo = null;
+  const sorter = sortLoaded(grid, { sorts: PHOTO_SORTS, defaultSort: 'newest', onApply: (info) => { shownInfo = info; updateCount(); } });
 
   const titleEl = h('h1', { contentEditable: owner ? 'true' : 'false', spellcheck: false }, album.title);
   const descEl = h('p.desc', { contentEditable: owner ? 'true' : 'false', 'data-placeholder': owner ? 'Add a description' : '' }, album.description || '');

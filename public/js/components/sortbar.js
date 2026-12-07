@@ -4,7 +4,7 @@
 import { h, icon } from '../ui.js';
 
 export const PHOTO_SORTS = [['newest', 'Newest first'], ['oldest', 'Oldest first'], ['added', 'Recently added']];
-export const ALBUM_SORTS = [['recent', 'Recently updated'], ['newest', 'Newest photos'], ['oldest', 'Oldest photos'], ['title', 'Title A–Z'], ['count', 'Most photos']];
+export const ALBUM_SORTS = [['newest', 'Newest photos'], ['oldest', 'Oldest photos'], ['recent', 'Recently updated'], ['title', 'Title A–Z'], ['count', 'Most photos']];
 
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
 const dayStart = (d) => Date.parse(`${d}T00:00:00Z`);

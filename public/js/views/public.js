@@ -3,7 +3,7 @@ import { h, icon, toastError, plural, dateRange, downloadUrl, initials } from '.
 import { get, post, shareUrls } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
-import { sortBar, sortLoaded, sortAlbums, readSort } from '../components/sortbar.js';
+import { sortBar, sortLoaded, sortAlbums, readSort, ALBUM_SORTS } from '../components/sortbar.js';
 
 function topbar(app, user, extra) {
   return h('header.public-top',
@@ -37,7 +37,7 @@ export async function shareView(root, app, token, slug) {
   grid.photos = photos;
   // Dates only when the owner shows them on this album.
   const hasDates = photos.some((p) => p.takenAt != null);
-  const sorter = hasDates ? sortLoaded(grid, { sorts: [['oldest', 'Oldest first'], ['newest', 'Newest first']], defaultSort: 'oldest' }) : null;
+  const sorter = hasDates ? sortLoaded(grid, { sorts: [['newest', 'Newest first'], ['oldest', 'Oldest first']], defaultSort: 'newest' }) : null;
   sorter?.apply();
   main.append(
     h('div.album-hero',
@@ -93,9 +93,9 @@ export async function exploreView(root, app, { home = false } = {}) {
       list.replaceChildren(sorted.length ? h('div.album-grid', sorted.map(card))
         : h('div.empty', h('div.art', icon('calendar')), h('h2', 'No galleries from these dates'), h('p', 'Try a wider date range.')));
     };
-    const sorts = [['recent', 'Recently updated'], ['newest', 'Newest photos'], ['oldest', 'Oldest photos'], ['title', 'Title A–Z'], ['count', 'Most photos']];
-    const state = readSort(sorts, 'recent');
-    main.append(...[albums.length > 1 ? sortBar({ state, sorts, defaultSort: 'recent', dates: albums.some((a) => a.firstAt), onChange: draw }) : null, list].filter(Boolean));
+    const sorts = ALBUM_SORTS;
+    const state = readSort(sorts, 'newest');
+    main.append(...[albums.length > 1 ? sortBar({ state, sorts, defaultSort: 'newest', dates: albums.some((a) => a.firstAt), onChange: draw }) : null, list].filter(Boolean));
     draw(state);
   } catch (e) { toastError(e); }
 }

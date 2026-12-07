@@ -144,7 +144,7 @@ r.get('/:id', (req, res) => {
       (SELECT COUNT(*) FROM likes l WHERE l.album_id = ap.album_id AND l.photo_id = p.id AND l.user_id = ?) AS liked,
       (SELECT COUNT(*) FROM comments c WHERE c.album_id = ap.album_id AND c.photo_id = p.id) AS comment_count
     FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
-    WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY p.taken_at ASC, p.id ASC`).all(req.user.id, a.id);
+    WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY p.taken_at DESC, p.id DESC`).all(req.user.id, a.id);
   const activity = db.prepare('SELECT COUNT(*) AS n FROM comments WHERE album_id = ?').get(a.id).n;
   res.json({
     album: { ...albumJson(a, role), commentCount: activity },
