@@ -45,4 +45,9 @@ VOLUME ["/models"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3003)+'/health').then(r=>r.json()).then(j=>process.exit(j.ready?0:1)).catch(()=>process.exit(1))"
 
+
+# Build identity, set by CI (last so it doesn't invalidate cached layers).
+ARG WEBPHOTO_COMMIT=dev
+ARG WEBPHOTO_BUILD_DATE=
+ENV WEBPHOTO_COMMIT=$WEBPHOTO_COMMIT WEBPHOTO_BUILD_DATE=$WEBPHOTO_BUILD_DATE
 CMD ["node", "server.js"]

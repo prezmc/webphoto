@@ -47,5 +47,10 @@ VOLUME ["/cache", "/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
+
+# Build identity, set by CI (last so it doesn't invalidate cached layers).
+ARG WEBPHOTO_COMMIT=dev
+ARG WEBPHOTO_BUILD_DATE=
+ENV WEBPHOTO_COMMIT=$WEBPHOTO_COMMIT WEBPHOTO_BUILD_DATE=$WEBPHOTO_BUILD_DATE
 ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]
 CMD ["node", "server/index.js"]

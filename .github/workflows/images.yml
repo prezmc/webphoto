@@ -53,5 +53,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            WEBPHOTO_COMMIT=${{ github.sha }}
+            WEBPHOTO_BUILD_DATE=${{ github.event.head_commit.timestamp }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}

@@ -18,7 +18,10 @@ function parseTrustProxy(v) {
 
 export const config = {
   appName: env.APP_NAME || 'WebPhoto',
-  version: '1.0.0',
+  version: JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
+  // Set at image build time, so you can tell which build a server is running.
+  commit: (env.WEBPHOTO_COMMIT || 'dev').slice(0, 7),
+  builtAt: env.WEBPHOTO_BUILD_DATE || null,
   port: num(env.PORT, 8080),
   host: env.HOST || '0.0.0.0',
 

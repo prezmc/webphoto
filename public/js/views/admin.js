@@ -37,7 +37,7 @@ export async function adminView(ctx) {
         h('div.stat', h('div.k', 'Photos'), h('div.v', s.library.photos.toLocaleString()), h('div.muted.small', `${bytes(s.library.bytes)} · ${s.library.trashed} in trash`)),
         h('div.stat', h('div.k', 'Albums'), h('div.v', s.library.albums)),
         h('div.stat', h('div.k', 'Users'), h('div.v', s.library.users)),
-        h('div.stat', h('div.k', 'Uptime'), h('div.v', fmtDuration(s.uptime)), h('div.muted.small', `v${s.version}`))),
+        h('div.stat', h('div.k', 'Uptime'), h('div.v', fmtDuration(s.uptime)), h('div.muted.small', { title: s.builtAt ? `Built ${new Date(s.builtAt).toLocaleString()}` : '' }, `v${s.version} · build ${s.commit}${s.builtAt ? ` · ${new Date(s.builtAt).toLocaleDateString()}` : ''}`))),
       h('div.grid-2',
         h('section.card',
           h('div.row', icon('server'), h('h3.grow', 'NAS storage'), h('span', { class: dot })),

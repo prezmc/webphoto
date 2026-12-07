@@ -23,6 +23,8 @@ r.get('/status', async (_req, res) => {
     SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS trashed FROM photos`).get();
   res.json({
     version: config.version,
+    commit: config.commit,
+    builtAt: config.builtAt,
     uptime: Date.now() - started,
     storage: { ...storageHealth(), root: config.storageRoot, disk: await diskUsage() },
     cache: { ...cacheStats(), dir: config.cacheDir, prewarm: prewarmStats() },

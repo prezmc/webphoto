@@ -151,7 +151,7 @@ setInterval(maintenance, 3600000).unref();
 setTimeout(maintenance, 15000).unref();
 
 const server = app.listen(config.port, config.host, () => {
-  console.log(`${config.appName} ${config.version} listening on http://${config.host}:${config.port}`);
+  console.log(`${config.appName} ${config.version} (build ${config.commit}${config.builtAt ? `, ${config.builtAt}` : ''}) listening on http://${config.host}:${config.port}`);
   console.log(`  storage: ${config.storageRoot}  cache: ${config.cacheDir}  data: ${config.dataDir}`);
 });
 for (const sig of ['SIGTERM', 'SIGINT']) {

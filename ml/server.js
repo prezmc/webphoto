@@ -154,7 +154,7 @@ if (process.argv.includes('--download-only')) {
   await loadFaces(env.cacheDir);
   process.exit(state.ready && (faceState.ready || !faceState.enabled) ? 0 : 1);
 } else {
-  server.listen(PORT, '0.0.0.0', () => console.log(`[ml] WebPhoto ML service on :${PORT}`));
+  server.listen(PORT, '0.0.0.0', () => console.log(`[ml] WebPhoto ML service on :${PORT} (build ${(process.env.WEBPHOTO_COMMIT || 'dev').slice(0, 7)}${process.env.WEBPHOTO_BUILD_DATE ? `, ${process.env.WEBPHOTO_BUILD_DATE}` : ''})`));
   load();
   loadFaces(env.cacheDir);
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => server.close(() => process.exit(0)));
