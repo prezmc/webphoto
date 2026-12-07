@@ -9,6 +9,7 @@ import { primeDerivative, primeSource, decodeSource, renderQueue } from './cache
 import { mediaKind, probeVideo, videoMime, tools } from './media.js';
 import { hashFile } from './library.js';
 import { nudgeIndexer } from './smart.js';
+import { prewarm } from './prewarm.js';
 
 export class UnsupportedMedia extends Error {}
 
@@ -71,6 +72,7 @@ export async function ingestFile({ file, owner, name, inPlace = null, fallbackTi
   const row = db.prepare('SELECT * FROM photos WHERE id = ?').get(id);
   if (a.source) await primeSource(row, a.source).catch(() => {});
   await primeDerivative(row, 'thumb', a.thumb).catch(() => {});
+  prewarm(row.id);
   nudgeIndexer();
   return { row, duplicate: false };
 }

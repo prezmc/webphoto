@@ -54,6 +54,14 @@ r.get('/explore', (_req, res) => {
   });
 });
 
+/** Readable public-gallery URL (/g/<slug>) → the share token the other endpoints use. */
+r.get('/g/:slug', (req, res) => {
+  const row = db.prepare("SELECT share_token FROM albums WHERE slug = ? AND visibility = 'public'").get(String(req.params.slug).toLowerCase());
+  if (!row) throw httpError(404, 'This gallery does not exist or is no longer public');
+  loadShare(row.share_token); // same expiry checks as token links
+  res.json({ token: row.share_token });
+});
+
 r.get('/albums/:token', (req, res) => {
   const a = loadShare(req.params.token);
   if (!isUnlocked(req, a)) return res.status(401).json({ error: 'Password required', needPassword: true, title: a.title, ownerName: a.owner_name });

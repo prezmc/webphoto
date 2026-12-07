@@ -65,6 +65,7 @@ async function route() {
   // Public pages (no sign-in needed)
   let m;
   if ((m = path.match(/^\/s\/([\w-]+)$/))) { shell = null; clear(root); return shareView(root, app, m[1]); }
+  if ((m = path.match(/^\/g\/([\w-]+)$/))) { shell = null; clear(root); return shareView(root, app, null, m[1]); }
   if (path === '/explore') { shell = null; clear(root); return exploreView(root, app); }
 
   if (app.status.setupRequired) {
@@ -73,7 +74,12 @@ async function route() {
     return authView(root, app, { setup: true, onDone: (u) => { app.status.setupRequired = false; app.user = u; navigate('/', { replace: true }); } });
   }
   if (!app.user) {
-    if (path !== '/login') return navigate(`/login`, { replace: true });
+    // Visitors land on the public galleries; everything else needs signing in.
+    if (path === '/') { shell = null; clear(root); return exploreView(root, app, { home: true }); }
+    if (path !== '/login') {
+      sessionStorage.setItem('wp.next', path + location.search);
+      return navigate('/login', { replace: true });
+    }
     shell = null; clear(root);
     return authView(root, app, { setup: false, onDone: async (u) => { app.user = u; try { const st = await get('/api/auth/status'); app.status.smartSearch = st.smartSearch; app.status.faces = st.faces; } catch {} navigate(sessionStorage.getItem('wp.next') || '/', { replace: true }); sessionStorage.removeItem('wp.next'); } });
   }
@@ -155,7 +161,7 @@ function buildShell() {
     app.user.role === 'admin' && { icon: 'shield', label: 'Administration', onClick: () => navigate('/admin') },
     { icon: document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon', label: document.documentElement.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode', onClick: () => app.setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark') },
     '-',
-    { icon: 'logout', label: 'Sign out', onClick: async () => { await post('/api/auth/logout').catch(() => {}); app.user = null; shell = null; navigate('/login'); } },
+    { icon: 'logout', label: 'Sign out', onClick: async () => { await post('/api/auth/logout').catch(() => {}); app.user = null; shell = null; navigate('/'); } },
   ], { header: h('div', h('div', { style: { fontWeight: 650 } }, app.user.displayName), h('div.muted.small', `@${app.user.username}`)) }));
 
   const appEl = h('div.app');
@@ -234,9 +240,6 @@ installDropZone(() => (app.user && shell ? dropTarget || null : null));
     app.appName = s.appName;
     app.user = s.user;
     app.status = { setupRequired: s.setupRequired, smartSearch: s.smartSearch, faces: s.faces };
-    if (!s.user && !s.setupRequired && !['/login', '/explore'].includes(location.pathname) && !location.pathname.startsWith('/s/')) {
-      sessionStorage.setItem('wp.next', location.pathname + location.search);
-    }
   } catch (e) {
     root.append(h('div.empty', h('h2', 'Cannot reach the server'), h('p', e.message)));
     return;

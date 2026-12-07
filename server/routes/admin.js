@@ -4,6 +4,7 @@ import { db, now, audit, httpError } from '../db.js';
 import { requireAdmin, hashPassword, validatePassword, validateUsername, publicUser } from '../auth.js';
 import { storageHealth, checkStorage, diskUsage } from '../storage.js';
 import { cacheStats, clearCache } from '../cache.js';
+import { prewarmStats, restartPrewarm } from '../prewarm.js';
 import { startScan, scanStatus, runWatchFolder } from '../scanner.js';
 import { facesStatus, rescanFaces, regroupFaces } from '../faces.js';
 import { videoCacheStats } from '../video.js';
@@ -24,7 +25,7 @@ r.get('/status', async (_req, res) => {
     version: config.version,
     uptime: Date.now() - started,
     storage: { ...storageHealth(), root: config.storageRoot, disk: await diskUsage() },
-    cache: { ...cacheStats(), dir: config.cacheDir },
+    cache: { ...cacheStats(), dir: config.cacheDir, prewarm: prewarmStats() },
     smart: await smartStatus(),
     faces: facesStatus(),
     media: { ...tools, videoCache: await videoCacheStats() },
@@ -70,6 +71,7 @@ r.post('/storage/check', async (_req, res) => res.json({ storage: await checkSto
 
 r.post('/cache/clear', (req, res) => {
   clearCache();
+  restartPrewarm();
   audit(req, 'cache_cleared');
   res.json({ ok: true });
 });

@@ -46,6 +46,9 @@ export const config = {
   mlApiKey: env.ML_API_KEY || '',
   mlConcurrency: num(env.ML_INDEX_CONCURRENCY, 2),
   faceSearch: env.FACES !== 'false',
+  // Render viewer-size previews in the background after upload so photos open instantly.
+  prewarmPreviews: env.PREWARM_PREVIEWS !== 'false',
+  prewarmMaxPercent: Math.min(95, Math.max(10, num(env.PREWARM_MAX_PERCENT, 80))),
 
   // Map tiles (the map view loads these in the browser). Any XYZ tile server works.
   mapTileUrl: env.MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',

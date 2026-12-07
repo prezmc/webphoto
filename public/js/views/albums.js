@@ -101,7 +101,7 @@ export async function albumView(ctx, id) {
   const moreBtn = h('button.icon-btn', { title: 'More' }, icon('more'));
   moreBtn.addEventListener('click', () => popover(moreBtn, [
     { icon: 'download', label: 'Download all', onClick: () => { postDownload(`/api/albums/${album.id}/zip`, {}); toast('Preparing zip…'); } },
-    album.shareToken && album.visibility !== 'private' && { icon: 'eye', label: 'View shared page', onClick: () => window.open(`/s/${album.shareToken}`, '_blank', 'noopener') },
+    album.shareToken && album.visibility !== 'private' && { icon: 'eye', label: 'View shared page', onClick: () => window.open(album.slug ? `/g/${album.slug}` : `/s/${album.shareToken}`, '_blank', 'noopener') },
     owner && '-',
     owner && { icon: 'trash', label: 'Delete album', danger: true, onClick: async () => {
       if (!(await confirmDialog({ title: 'Delete this album?', message: 'Photos stay in your library — only the album is removed.', confirmLabel: 'Delete album', danger: true }))) return;

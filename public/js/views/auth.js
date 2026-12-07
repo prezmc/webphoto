@@ -38,6 +38,6 @@ export function authView(root, app, { setup, onDone }) {
     h('h1', setup ? `Welcome to ${app.appName}` : app.appName),
     h('p.sub', setup ? 'Create the administrator account to get started.' : 'Sign in to your photo library'),
     form,
-    !setup ? h('p.muted.small', { style: { textAlign: 'center', marginTop: '22px', marginBottom: 0 } }, h('a', { href: '/explore', 'data-link': '' }, 'Browse public galleries →')) : null)));
+    !setup ? h('p.muted.small', { style: { textAlign: 'center', marginTop: '22px', marginBottom: 0 } }, h('a', { href: '/', 'data-link': '' }, '← Public galleries')) : null)));
   setTimeout(() => (setup ? display : username).focus(), 50);
 }

@@ -14,7 +14,7 @@ browsing stays fast even when the NAS is slow (or briefly offline).
 | **Editing** | Non-destructive: crop with aspect presets, rotate, flip, brightness, contrast, saturation, warmth, 10 filters. The preview uses the same colour math as the server, so what you see is what you save. Originals are never modified, and you can revert at any time. |
 | **Sizing / export** | Download the original, or a rendered copy at full, 2048 px, 1080 px or a custom width, as JPEG, WebP, PNG or AVIF with adjustable quality. Albums and selections download as zip files. |
 | **Albums** | Create, rename, add descriptions, pick a cover, add from a picker or upload straight into an album |
-| **Sharing** | Each album can be **Private**, **Anyone with the link**, or **Public gallery** (listed on `/explore`). Links can have a password, an expiry date and a downloads on/off switch, and can be reset. You can also share with other users on the server as *viewer* or *contributor*. |
+| **Sharing** | Each album can be **Private**, **Anyone with the link**, or **Public gallery**. Public galleries get a readable address like `/g/summer-trip`; "anyone with the link" albums keep an unguessable token. Visitors who aren't signed in land on the public galleries at `/`, with a **Sign in** button for the private library. If nothing is public, `/` goes straight to sign-in. Links can have a password, an expiry date and a downloads on/off switch, and can be reset. You can also share with other users on the server as *viewer* or *contributor*. |
 | **Security** | bcrypt passwords, optional TOTP two-step sign-in (QR setup), HttpOnly SameSite session cookies stored hashed, session list with remote sign-out, rate-limited sign-in and share unlock, CSRF header check, strict CSP and Helmet headers, path-traversal guards, audit log. Public pages never expose GPS or NAS paths. |
 | **Smart search** | Local AI search: type “dog on the beach” or “snowy mountains” and get matching photos, even with no tags or captions. Runs fully offline in a separate `webphoto-ml` container using the CLIP model. Exact text matches (file name, camera, album) come first. |
 | **Formats** | JPEG, PNG, WebP, AVIF, GIF, TIFF, **HEIC/HEIF** (iPhone, decoded in-process) and **camera RAW** (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and more; embedded preview, or full decode with dcraw). Decoded sources are cached. |
@@ -52,6 +52,11 @@ browsing stays fast even when the NAS is slow (or briefly offline).
     (`RENDER_CONCURRENCY`) protects the NAS.
   * Thumbnails are rendered from the local upload temp file, so the NAS is
     not read back right after an upload.
+  * Viewer-size previews are pre-generated in the background
+    (`PREWARM_PREVIEWS`): new uploads and edits first, then the rest of the
+    library, newest first. The worker only runs while nothing interactive is
+    rendering, and stops once the cache is `PREWARM_MAX_PERCENT` full, so it
+    never pushes out images people are viewing.
 * **NAS safety:** on first start WebPhoto writes a `.webphoto-storage` marker
   to the share. If the share is not mounted, or a different one is, it goes
   into storage-offline mode instead of writing into the container:
@@ -146,6 +151,7 @@ All settings are environment variables; see `.env.example`.
 | `CACHE_DIR` | `/cache` | Render cache (local disk or tmpfs) |
 | `DATA_DIR` | `/data` | SQLite database and server secret |
 | `CACHE_MAX_MB` / `MEM_CACHE_MB` | `5120` / `128` | Cache budgets |
+| `PREWARM_PREVIEWS` / `PREWARM_MAX_PERCENT` | `true` / `80` | Background preview pre-generation, and how full the disk cache may get from it |
 | `RENDER_CONCURRENCY` | CPU count (≤ 8) | Parallel renders |
 | `MAX_UPLOAD_MB` | `2048` | Per-file upload limit |
 | `VIDEO_CACHE_MB` | `10240` | Space for H.264 copies of videos browsers can't play |

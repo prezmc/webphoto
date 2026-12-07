@@ -110,12 +110,12 @@ export async function shareAlbumDialog(album, { onChange } = {}) {
     draw();
     return r.album;
   };
-  const link = () => (album.shareToken ? `${location.origin}/s/${album.shareToken}` : '');
+  const link = () => (album.visibility === 'public' && album.slug ? `${location.origin}/g/${album.slug}` : album.shareToken ? `${location.origin}/s/${album.shareToken}` : '');
 
   const VIS = [
     ['private', 'lock', 'Private', 'Only you and people you add below'],
     ['link', 'link', 'Anyone with the link', 'Not listed; viewable by anyone who has the link'],
-    ['public', 'globe', 'Public gallery', 'Listed on the Explore page for everyone'],
+    ['public', 'globe', 'Public gallery', 'Listed on the home page for everyone, with a readable link'],
   ];
   const draw = () => {
     const opts = VIS.map(([k, ic, label, sub]) => h('div.option', {

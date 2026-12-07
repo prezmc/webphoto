@@ -48,6 +48,7 @@ export function albumJson(a, role) {
     lastAt: a.last_at,
     cover: cover ? { id: cover.id, version: cover.version } : null,
     visibility: a.visibility,
+    slug: a.visibility === 'public' ? a.slug : null,
     createdAt: a.created_at,
     updatedAt: a.updated_at,
   };
@@ -62,6 +63,32 @@ export function albumJson(a, role) {
   }
   return out;
 }
+
+/** "Summer Trip — Côte d'Azur!" → "summer-trip-cote-d-azur" */
+export function slugify(title) {
+  const s = String(title || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
+  return s || 'gallery';
+}
+
+/** Give a public album a unique readable slug from its title; clear it otherwise. */
+export function syncSlug(id) {
+  const a = db.prepare('SELECT id, title, visibility, slug FROM albums WHERE id = ?').get(id);
+  if (!a) return;
+  if (a.visibility !== 'public') {
+    if (a.slug) db.prepare('UPDATE albums SET slug = NULL WHERE id = ?').run(id);
+    return;
+  }
+  const base = slugify(a.title);
+  // Keep the current slug if it already matches the title (e.g. "summer-trip-2").
+  if (a.slug && (a.slug === base || new RegExp(`^${base}-\\d+$`).test(a.slug))) return;
+  const taken = db.prepare('SELECT 1 FROM albums WHERE slug = ? AND id != ?');
+  let slug = base;
+  for (let n = 2; taken.get(slug, id); n++) slug = `${base}-${n}`;
+  db.prepare('UPDATE albums SET slug = ? WHERE id = ?').run(slug, id);
+}
+// Back-fill slugs for public albums created before slugs existed.
+for (const { id } of db.prepare("SELECT id FROM albums WHERE visibility = 'public' AND slug IS NULL").all()) syncSlug(id);
 
 const loadAlbumRow = (id) => db.prepare(`SELECT ${ALBUM_COLS} FROM albums a JOIN users u ON u.id = a.owner_id WHERE a.id = ?`).get(id);
 
@@ -130,6 +157,7 @@ r.patch('/:id', (req, res) => {
     sets.push('cover_photo_id = ?'); vals.push(b.coverPhotoId || null);
   }
   db.prepare(`UPDATE albums SET ${sets.join(', ')} WHERE id = ?`).run(...vals, album.id);
+  if ('title' in b) syncSlug(album.id);
   res.json({ album: albumJson(loadAlbumRow(album.id), 'owner') });
 });
 
@@ -177,6 +205,7 @@ r.put('/:id/sharing', async (req, res) => {
 
   db.prepare(`UPDATE albums SET visibility = ?, share_token = ?, share_password_hash = ?, share_expires_at = ?, allow_download = ?, updated_at = ? WHERE id = ?`)
     .run(visibility, token, pwHash, expires, allowDownload, now(), album.id);
+  syncSlug(album.id);
   audit(req, 'album_sharing', `${album.title}: ${visibility}${pwHash ? ' (password)' : ''}`);
   res.json({ album: albumJson(loadAlbumRow(album.id), 'owner') });
 });

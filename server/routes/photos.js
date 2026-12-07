@@ -16,6 +16,7 @@ import {
 import { albumAccess } from './albums.js';
 import { smartReady, smartSearch, nudgeIndexer } from '../smart.js';
 import { ingestFile } from '../ingest.js';
+import { prewarm } from '../prewarm.js';
 
 const upload = multer({
   dest: path.join(config.cacheDir, 'tmp'),
@@ -235,6 +236,7 @@ r.put('/:id/edits', (req, res) => {
   const json = isIdentity(e) ? null : JSON.stringify(e);
   db.prepare('UPDATE photos SET edits = ?, version = version + 1 WHERE id = ?').run(json, p.id);
   purgePhoto(p.id, { keepBase: true });
+  prewarm(p.id);
   nudgeIndexer();
   audit(req, json ? 'photo_edited' : 'photo_reverted', p.id);
   res.json({ photo: photoDetails(db.prepare('SELECT * FROM photos WHERE id = ?').get(p.id)) });

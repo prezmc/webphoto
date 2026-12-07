@@ -6,23 +6,27 @@ import { openViewer } from '../components/viewer.js';
 
 function topbar(app, user, extra) {
   return h('header.public-top',
-    h('a.brand', { href: '/explore', 'data-link': '' }, h('div.logo'), app.appName),
+    h('a.brand', { href: user ? '/explore' : '/', 'data-link': '' }, h('div.logo'), app.appName),
     h('div.spacer'), extra,
     user ? h('a.btn.sm', { href: '/', 'data-link': '' }, 'Open library') : h('a.btn.sm', { href: '/login', 'data-link': '' }, 'Sign in'));
 }
 
-export async function shareView(root, app, token) {
+/** A shared album: by secret token (/s/<token>) or, for public galleries, by name (/g/<slug>). */
+export async function shareView(root, app, token, slug) {
   const main = h('main.public-main');
   root.append(h('div', topbar(app, app.user), main));
   let data;
   try {
+    if (slug) token = (await get(`/api/public/g/${encodeURIComponent(slug)}`)).token;
     data = await get(`/api/public/albums/${token}`);
   } catch (e) {
-    if (e.data?.needPassword) return passwordGate(main, e.data, token, () => { root.replaceChildren(); shareView(root, app, token); });
-    main.append(h('div.empty', h('div.art', icon('link')), h('h2', e.status === 410 ? 'Link expired' : 'Link unavailable'), h('p', e.message)));
+    if (e.data?.needPassword) return passwordGate(main, e.data, token, () => { root.replaceChildren(); shareView(root, app, token, slug); });
+    main.append(h('div.empty', h('div.art', icon('link')), h('h2', e.status === 410 ? 'Link expired' : slug ? 'Gallery not found' : 'Link unavailable'), h('p', e.message)));
     return;
   }
   const { album, photos } = data;
+  // Old token links to a public gallery show its readable address instead.
+  if (album.slug && location.pathname !== `/g/${album.slug}`) history.replaceState(null, '', `/g/${album.slug}`);
   document.title = `${album.title} · ${app.appName}`;
   const urls = shareUrls(token);
   const grid = new PhotoGrid({
@@ -59,17 +63,21 @@ function passwordGate(main, info, token, onUnlocked) {
   setTimeout(() => input.focus(), 50);
 }
 
-export async function exploreView(root, app) {
+/** The public home page (signed-out visitors at "/") and /explore. */
+export async function exploreView(root, app, { home = false } = {}) {
+  let albums;
+  try { ({ albums } = await get('/api/public/explore')); } catch (e) { albums = []; toastError(e); }
+  // A private server with nothing public: send visitors straight to sign-in.
+  if (home && !albums.length) { window.dispatchEvent(new CustomEvent('wp:navigate', { detail: '/login' })); return; }
   const main = h('main.public-main');
   root.append(h('div', topbar(app, app.user), main));
-  main.append(h('div.page-head', h('div.grow', h('h1', 'Explore'), h('p', 'Public galleries shared on this server.'))));
+  main.append(h('div.page-head', h('div.grow', h('h1', home ? 'Galleries' : 'Public galleries'), h('p', 'Photo galleries shared on this server.'))));
   try {
-    const { albums } = await get('/api/public/explore');
     if (!albums.length) {
       main.append(h('div.empty', h('div.art', icon('compass')), h('h2', 'No public galleries yet'), h('p', 'Albums set to “Public gallery” will appear here.')));
       return;
     }
-    main.append(h('div.album-grid', albums.map((a) => h('a.album-card', { href: `/s/${a.token}`, 'data-link': '', style: { color: 'inherit' } },
+    main.append(h('div.album-grid', albums.map((a) => h('a.album-card', { href: a.slug ? `/g/${a.slug}` : `/s/${a.token}`, 'data-link': '', style: { color: 'inherit' } },
       h('div.cover',
         a.cover && !a.locked ? h('img', { src: shareUrls(a.token).img(a.cover, 'thumb'), alt: '', loading: 'lazy' }) : h('div.ph', icon(a.locked ? 'lock' : 'image'))),
       h('h3', a.title),

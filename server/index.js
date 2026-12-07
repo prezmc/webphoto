@@ -10,6 +10,7 @@ import { db, now, HttpError } from './db.js';
 import { loadUser, csrfGuard } from './auth.js';
 import { checkStorage, startHealthLoop, storageHealth } from './storage.js';
 import { initCache } from './cache.js';
+import { startPrewarm } from './prewarm.js';
 import { purgePhotos } from './library.js';
 import { startSmartIndexer } from './smart.js';
 import authRoutes from './routes/auth.js';
@@ -145,6 +146,7 @@ startHealthLoop();
 startSmartIndexer();
 startFaceIndexer();
 startWatchers();
+startPrewarm();
 setInterval(maintenance, 3600000).unref();
 setTimeout(maintenance, 15000).unref();
 

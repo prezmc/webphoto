@@ -26,6 +26,11 @@ export async function adminView(ctx) {
     const st = s.storage, c = s.cache;
     const dot = st.online ? (st.writable ? 'dot' : 'dot warn') : 'dot bad';
     const used = st.disk ? st.disk.total - st.disk.free : 0;
+    const prewarmText = (w) => {
+      if (!w?.enabled) return 'Rendered on first view (PREWARM_PREVIEWS=false)';
+      const state = w.paused === 'cache-full' ? 'paused — cache nearly full' : w.pending || w.backfilling ? 'pre-generating in background' : 'all caught up';
+      return `${state} · ${w.done.toLocaleString()} made${w.failed ? `, ${w.failed} failed` : ''}${w.pending ? ` · ${w.pending} queued` : ''}`;
+    };
     const hitRate = (x) => (x.hits + x.misses ? `${Math.round((x.hits / (x.hits + x.misses)) * 100)}%` : '—');
     body.replaceChildren(h('div.stack', { style: { gap: '18px' } },
       h('div.stats',
@@ -50,6 +55,7 @@ export async function adminView(ctx) {
             h('span.k', 'Memory cache'), h('span', `${bytes(c.memory.bytes)} / ${bytes(c.memory.max)} · ${c.memory.entries} items`),
             h('span.k', 'Memory hit rate'), h('span', hitRate(c.memory)),
             h('span.k', 'Renders'), h('span', `${c.renders.toLocaleString()} · queue ${c.queue.active}/${c.queue.limit} active, ${c.queue.queued} waiting`),
+            h('span.k', 'Previews'), h('span', prewarmText(c.prewarm)),
             h('span.k', 'Cache path'), h('span.mono', c.dir)),
           h('div.meter', h('div', { style: { width: `${Math.min(100, (c.disk.bytes / c.disk.max) * 100)}%` } })),
           h('div', h('button.btn.sm', { onClick: async () => {
