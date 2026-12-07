@@ -37,7 +37,7 @@ const toTime = (v, endOfDay) => {
 };
 const many = (v) => (Array.isArray(v) ? v : v == null || v === '' ? [] : String(v).split(',')).map(String).filter(Boolean).slice(0, 20);
 
-/** Search filters shared by the photo list and the facets endpoint. Returns true if any applied. */
+/** Search filters for the photo list. Returns true if any applied (a date range alone doesn't count: see below). */
 function applyFilters(qs, ownerId, where, params) {
   let any = false;
   for (const t of many(qs.tag)) {
@@ -55,8 +55,8 @@ function applyFilters(qs, ownerId, where, params) {
   if (qs.camera) { any = true; where.push("TRIM(COALESCE(camera_make, '') || ' ' || COALESCE(camera_model, '')) = ?"); params.push(String(qs.camera)); }
   const from = qs.from != null ? toTime(String(qs.from), false) : null;
   const to = qs.to != null ? toTime(String(qs.to), true) : null;
-  if (from != null) { any = true; where.push('taken_at >= ?'); params.push(from); }
-  if (to != null) { any = true; where.push('taken_at <= ?'); params.push(to); }
+  if (from != null) { where.push('taken_at >= ?'); params.push(from); }
+  if (to != null) { where.push('taken_at <= ?'); params.push(to); }
   if (qs.type === 'photo') { any = true; where.push("media_type = 'image'"); }
   else if (qs.type === 'video') { any = true; where.push("media_type = 'video'"); }
   else if (qs.type === 'live') { any = true; where.push('live_video_id IS NOT NULL'); }
@@ -91,7 +91,8 @@ r.get('/', async (req, res) => {
       if (view === 'archive') where.push('archived = 1');
       else if (view === 'favorites') where.push('favorite = 1');
       else if (view === 'videos') where.push("media_type = 'video'");
-      else if (!q && !hasFilters) where.push('archived = 0');
+      // Search and filters look in the archive too; a date range on Photos doesn't.
+      else if (!q && !hasFilters && !(view === 'search' && (req.query.from || req.query.to))) where.push('archived = 0');
     }
   }
   if (q && view !== 'locked') {
@@ -106,13 +107,19 @@ r.get('/', async (req, res) => {
     params.push(like, like, like, like, like, like, like, like, q, req.user.id, like, req.user.id, like, req.user.id, like, /^videos?$/i.test(q) ? 1 : 0);
   }
   where.push(...fWhere); params.push(...fParams);
+  // Order: newest or oldest taken first, or most recently added (uploaded / imported).
+  const sort = ['oldest', 'added'].includes(req.query.sort) ? req.query.sort : 'newest';
+  const col = sort === 'added' ? 'uploaded_at' : 'taken_at';
+  const dir = sort === 'oldest' ? 'ASC' : 'DESC';
+  const cmp = sort === 'oldest' ? '>' : '<';
   if (req.query.cursor) {
     const [t, id] = String(req.query.cursor).split('_');
-    where.push('(taken_at < ? OR (taken_at = ? AND id < ?))');
+    where.push(`(${col} ${cmp} ? OR (${col} = ? AND id ${cmp} ?))`);
     params.push(+t, +t, id);
   }
-  // Smart search: exact metadata matches first, then photos ranked by visual similarity.
-  if (q && !req.query.cursor && view !== 'trash' && view !== 'locked' && smartReady()) {
+  // Smart search: exact metadata matches first, then photos ranked by visual similarity
+  // (unless a sort order was asked for).
+  if (q && !req.query.cursor && !req.query.sort && view !== 'trash' && view !== 'locked' && smartReady()) {
     const exact = db.prepare(`SELECT * FROM photos WHERE ${where.join(' AND ')} ORDER BY taken_at DESC, id DESC LIMIT 500`).all(...params);
     let ranked = null;
     // With exact text hits (e.g. a camera name), only add strong visual matches.
@@ -130,10 +137,13 @@ r.get('/', async (req, res) => {
       return res.json({ photos: [...exact.map(photoSummary), ...similar], nextCursor: null, smart: true, exactCount: exact.length });
     }
   }
-  const rows = db.prepare(`SELECT * FROM photos WHERE ${where.join(' AND ')} ORDER BY taken_at DESC, id DESC LIMIT ?`).all(...params, limit + 1);
+  const rows = db.prepare(`SELECT * FROM photos WHERE ${where.join(' AND ')} ORDER BY ${col} ${dir}, id ${dir} LIMIT ?`).all(...params, limit + 1);
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
-  res.json({ photos: page.map(photoSummary), nextCursor: rows.length > limit ? `${last.taken_at}_${last.id}` : null });
+  res.json({
+    photos: page.map((p) => (sort === 'added' ? { ...photoSummary(p), addedAt: p.uploaded_at } : photoSummary(p))),
+    nextCursor: rows.length > limit ? `${last[col]}_${last.id}` : null,
+  });
 });
 
 /** What the search filters can offer: tags, named people, places, cameras, years. */

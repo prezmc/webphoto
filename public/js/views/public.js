@@ -3,6 +3,7 @@ import { h, icon, toastError, plural, dateRange, downloadUrl, initials } from '.
 import { get, post, shareUrls } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
+import { sortBar, sortLoaded, sortAlbums, readSort } from '../components/sortbar.js';
 
 function topbar(app, user, extra) {
   return h('header.public-top',
@@ -34,6 +35,10 @@ export async function shareView(root, app, token, slug) {
     onOpen: (i) => openViewer({ photos: grid.photos, index: i, urls, mode: 'public', allowDownload: album.allowDownload }),
   });
   grid.photos = photos;
+  // Dates only when the owner shows them on this album.
+  const hasDates = photos.some((p) => p.takenAt != null);
+  const sorter = hasDates ? sortLoaded(grid, { sorts: [['oldest', 'Oldest first'], ['newest', 'Newest first']], defaultSort: 'oldest' }) : null;
+  sorter?.apply();
   main.append(
     h('div.album-hero',
       h('h1', album.title),
@@ -44,7 +49,7 @@ export async function shareView(root, app, token, slug) {
         album.firstAt ? h('span', dateRange(album.firstAt, album.lastAt)) : null,
         h('div.spacer'),
         album.allowDownload && photos.length ? h('button.btn.sm', { onClick: () => downloadUrl(`/api/public/albums/${token}/zip`) }, icon('download'), 'Download all') : null)),
-    grid.el);
+    ...[sorter && photos.length > 1 ? sorter.el : null, sorter?.empty, grid.el].filter(Boolean));
   requestAnimationFrame(() => grid.render());
 }
 
@@ -77,10 +82,20 @@ export async function exploreView(root, app, { home = false } = {}) {
       main.append(h('div.empty', h('div.art', icon('compass')), h('h2', 'No public galleries yet'), h('p', 'Albums set to “Public gallery” will appear here.')));
       return;
     }
-    main.append(h('div.album-grid', albums.map((a) => h('a.album-card', { href: a.slug ? `/g/${a.slug}` : `/s/${a.token}`, 'data-link': '', style: { color: 'inherit' } },
+    const card = (a) => h('a.album-card', { href: a.slug ? `/g/${a.slug}` : `/s/${a.token}`, 'data-link': '', style: { color: 'inherit' } },
       h('div.cover',
         a.cover && !a.locked ? h('img', { src: shareUrls(a.token).img(a.cover, 'thumb'), alt: '', loading: 'lazy' }) : h('div.ph', icon(a.locked ? 'lock' : 'image'))),
       h('h3', a.title),
-      h('div.meta', `${a.ownerName} · ${plural(a.count, 'photo')}`)))));
+      h('div.meta', [a.ownerName, plural(a.count, 'photo'), dateRange(a.firstAt, a.lastAt)].filter(Boolean).join(' · ')));
+    const list = h('div');
+    const draw = (st) => {
+      const sorted = sortAlbums(albums, st);
+      list.replaceChildren(sorted.length ? h('div.album-grid', sorted.map(card))
+        : h('div.empty', h('div.art', icon('calendar')), h('h2', 'No galleries from these dates'), h('p', 'Try a wider date range.')));
+    };
+    const sorts = [['recent', 'Recently updated'], ['newest', 'Newest photos'], ['oldest', 'Oldest photos'], ['title', 'Title A–Z'], ['count', 'Most photos']];
+    const state = readSort(sorts, 'recent');
+    main.append(...[albums.length > 1 ? sortBar({ state, sorts, defaultSort: 'recent', dates: albums.some((a) => a.firstAt), onChange: draw }) : null, list].filter(Boolean));
+    draw(state);
   } catch (e) { toastError(e); }
 }

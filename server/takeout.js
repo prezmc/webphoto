@@ -27,6 +27,7 @@ import { ALL_EXT } from './media.js';
 import { parseSidecar, planImport, isAlbumMeta } from '../public/js/takeout-plan.js';
 import { ingestFile } from './ingest.js';
 import { nudgeGeocoder } from './geocode.js';
+import { createRun, updateRun } from './import-runs.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS takeout_files (
   owner_id INTEGER NOT NULL,
@@ -104,7 +105,13 @@ async function* allFiles(absRoot, storageRoot, zips) {
 let job = null;
 export const takeoutStatus = () => job && { ...job, folders: undefined, cancel: undefined };
 
-export function startTakeout({ relPath, ownerId, includeEdited = false, includeLiveVideos = true, tzOffset = 0 }) {
+/** The NAS job's counters in the shape the run history keeps. */
+const runStats = (j) => ({
+  total: j.media, done: j.processed, imported: j.imported, duplicates: j.duplicates, already: j.alreadyDone, failed: j.failed,
+  albumsCreated: j.albumsCreated, albumPhotos: j.albumPhotos, skipped: j.skippedEdited + j.skippedLive + j.skippedTrash,
+});
+
+export function startTakeout({ relPath, ownerId, includeEdited = false, includeLiveVideos = true, tzOffset = 0, startedBy = null }) {
   if (job?.running) throw Object.assign(new Error('A Google Photos import is already running'), { status: 409 });
   const absRoot = resolveSafe(relPath || '.');
   job = {
@@ -115,9 +122,15 @@ export function startTakeout({ relPath, ownerId, includeEdited = false, includeL
     errors: [], current: null, startedAt: now(), finishedAt: null, error: null, cancelled: false,
   };
   const j = job;
+  j.runId = createRun({ kind: 'nas', ownerId, startedBy, label: j.path, stats: runStats(j) });
+  const beat = setInterval(() => updateRun(j.runId, { stats: runStats(j) }), 3000);
   run(j, absRoot, tzOffset)
     .catch((e) => { j.error = e.message; console.warn('[takeout]', e); })
-    .finally(() => { j.running = false; j.finishedAt = now(); j.current = null; j.phase = 'done'; });
+    .finally(() => {
+      clearInterval(beat);
+      j.running = false; j.finishedAt = now(); j.current = null; j.phase = 'done';
+      updateRun(j.runId, { stats: runStats(j), state: j.error ? 'failed' : j.cancelled ? 'stopped' : 'finished', error: j.error });
+    });
   return takeoutStatus();
 }
 export function cancelTakeout() { if (job?.running) job.cancelled = true; }

@@ -3,7 +3,8 @@
 // the server (takeout-plan.js) and uploads one photo at a time. Re-picking the same
 // export resumes: files already imported are skipped.
 import { h, icon, toast, toastError, plural, bytes } from '../ui.js';
-import { post } from '../api.js';
+import { post, patch } from '../api.js';
+import { reportBrowserImport } from '../import-tracker.js';
 import { openZip } from '../zip-reader.js';
 import { ALL_EXT, extname, dirname, basename, lower, parseSidecar, isAlbumMeta, planImport } from '../takeout-plan.js';
 
@@ -85,12 +86,24 @@ function sendItem(form, onProgress) {
 /**
  * The "On this computer" panel. getOptions() → { ownerId, includeEdited, includeLiveVideos }.
  * setBusy(bool) lets the caller lock its controls while an import runs.
+ * There is one panel per tab: the import keeps running when you leave Admin, and the
+ * page shows the same panel (progress and all) when you come back.
  */
-export function computerImport({ getOptions, setBusy }) {
+let panel = null;
+/** The options of the import running (or just finished) in this tab, if any. */
+export const computerImportOptions = () => panel?.options || null;
+export function computerImport(hooks) {
+  panel ||= createPanel();
+  panel.bind(hooks);
+  return panel;
+}
+
+function createPanel() {
+  let getOptions = () => ({}), setBusy = null;
   const folderIn = h('input', { type: 'file', webkitdirectory: '', multiple: true, class: 'hidden' });
   const zipIn = h('input', { type: 'file', accept: '.zip,application/zip', multiple: true, class: 'hidden' });
   const status = h('div.stack');
-  let picked = null, plan = null, state = null, stop = false, running = false;
+  let picked = null, plan = null, state = null, stop = false, running = false, lastOptions = null;
 
   const pickers = h('div.row', { style: { flexWrap: 'wrap', gap: '8px' } },
     h('button.btn.primary', { onClick: () => folderIn.click() }, icon('folder'), 'Choose folder…'),
@@ -174,16 +187,27 @@ export function computerImport({ getOptions, setBusy }) {
   }
 
   async function start() {
-    const opt = getOptions();
+    const opt = lastOptions = getOptions();
     const { toImport } = summaryNumbers();
     running = true; stop = false;
     setBusy?.(true);
+    const label = picked.kind === 'zips'
+      ? `${picked.files[0].name}${picked.files.length > 1 ? ` + ${picked.files.length - 1} more` : ''}`
+      : (picked.files[0].webkitRelativePath || '').split('/')[0] || 'Folder';
     const wake = await navigator.wakeLock?.request('screen').catch(() => null);
     const beforeUnload = (e) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', beforeUnload);
-    state = { total: toImport.length, done: 0, imported: 0, duplicates: 0, already: 0, linked: 0, failed: 0, albumPhotos: 0, albumsCreated: 0, bytesDone: 0, bytesTotal: 0, errors: [], current: new Set(), startedAt: Date.now() };
+    state = { total: toImport.length, done: 0, imported: 0, duplicates: 0, already: 0, linked: 0, failed: 0, albumPhotos: 0, albumsCreated: 0, bytesDone: 0, bytesTotal: 0, errors: [], current: new Set(), startedAt: Date.now(), label };
     const draw = drawProgress();
     const timer = setInterval(draw, 500);
+    // The server keeps a record of the run (Admin → Recent imports), updated as it goes.
+    const runStats = () => {
+      const { total, done, imported, duplicates, already, linked, failed, albumsCreated, albumPhotos, bytesDone, bytesTotal } = state;
+      return { total, done, imported, duplicates, already, linked, failed, albumsCreated, albumPhotos, bytesDone, bytesTotal };
+    };
+    const runId = await post('/api/admin/imports', { ownerId: opt.ownerId, label, stats: runStats() }).then((r) => r.id).catch(() => null);
+    const beat = runId && setInterval(() => patch(`/api/admin/imports/${runId}`, { stats: runStats() }).catch(() => {}), 5000);
+    let runError = null;
     const tzOffset = new Date().getTimezoneOffset();
     try {
       // What earlier runs already imported.
@@ -257,14 +281,16 @@ export function computerImport({ getOptions, setBusy }) {
           throw e;
         }
       });
-    } catch (e) { toastError(e); } finally {
+    } catch (e) { runError = e.message; toastError(e); } finally {
       clearInterval(timer);
+      clearInterval(beat);
       running = false;
       setBusy?.(false);
       window.removeEventListener('beforeunload', beforeUnload);
       wake?.release?.().catch(() => {});
       state.finished = Date.now();
       draw();
+      if (runId) patch(`/api/admin/imports/${runId}`, { stats: runStats(), state: runError ? 'failed' : stop ? 'stopped' : 'finished', error: runError }).catch(() => {});
       if (!stop) toast(`Google Photos import finished: ${n(state.imported)} new photos`);
     }
   }
@@ -278,6 +304,7 @@ export function computerImport({ getOptions, setBusy }) {
       const left = rate && s.bytesTotal > s.bytesDone ? (s.bytesTotal - s.bytesDone) / rate : 0;
       const eta = left > 90 ? `about ${left > 5400 ? `${Math.round(left / 3600)} h` : `${Math.round(left / 60)} min`} left` : left ? 'almost done' : '';
       const finished = !!s.finished;
+      reportBrowserImport({ running: !finished, done: s.done, total: s.total, imported: s.imported, failed: s.failed, startedAt: s.startedAt, finishedAt: s.finished || null, stopped: stop, label: s.label });
       status.replaceChildren(...[
         h('div.kv',
           h('span.k', 'Status'), h('span', finished ? (stop ? 'Stopped — pick the same export again to continue' : 'Finished') : h('span.row', h('div.spinner', { style: { width: '14px', height: '14px' } }), `Importing… ${pct}%`)),
@@ -289,7 +316,7 @@ export function computerImport({ getOptions, setBusy }) {
         finished ? null : h('div.meter', h('div', { style: { width: `${pct}%` } })),
         s.errors.length ? h('details', h('summary', plural(s.errors.length, 'problem')),
           h('div.mono.small', { style: { maxHeight: '240px', overflow: 'auto' } }, s.errors.map((e) => h('div', `${e.file} — ${e.error}`)))) : null,
-        finished ? h('div', h('button.btn', { onClick: () => { picked = plan = null; status.replaceChildren(); } }, 'Done'))
+        finished ? h('div', h('button.btn', { onClick: () => { picked = plan = state = null; status.replaceChildren(); reportBrowserImport(null); } }, 'Done'))
           : h('div', h('button.btn.sm', { onClick: () => { stop = true; toast('Stopping after the files in progress…'); } }, icon('x'), 'Stop'))].filter(Boolean));
     };
   }
@@ -298,5 +325,12 @@ export function computerImport({ getOptions, setBusy }) {
     el: h('div.stack', pickers, folderIn, zipIn, status),
     /** Options changed: refresh the summary (only before starting). */
     refresh: () => { if (plan && !running && !state?.finished) drawSummary(); },
+    /** Attach to the page now showing the panel. */
+    bind(hooks) {
+      ({ getOptions, setBusy } = hooks);
+      if (running) setBusy?.(true);
+    },
+    get running() { return running; },
+    get options() { return running || state?.finished ? lastOptions : null; },
   };
 }

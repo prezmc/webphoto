@@ -2,6 +2,7 @@
 import { h, icon, toast, toastError, plural, confirmDialog } from '../ui.js';
 import { get, post, libraryUrls } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
+import { sortLoaded } from '../components/sortbar.js';
 import { openViewer } from '../components/viewer.js';
 
 function pinInput(placeholder = 'PIN') {
@@ -66,14 +67,16 @@ export async function lockedView(ctx) {
         ],
       }) : ctx.setSelection(null),
     });
+    const sorter = sortLoaded(grid, { sorts: [['newest', 'Newest first'], ['oldest', 'Oldest first']], groupable: true });
     const lockNow = async () => { await post('/api/locked/lock').catch(() => {}); };
     wrap.replaceChildren(
       h('div.page-head', h('div.grow', h('h1', icon('lock'), ' Locked folder'), h('p', 'Hidden from everywhere else. Locks again automatically after a few minutes or when you leave.')),
         h('button.btn', { onClick: async () => { await lockNow(); ctx.navigate('/'); } }, icon('lock'), 'Lock now')),
-      grid.el);
+      sorter.el, sorter.empty, grid.el);
     try {
       const r = await get('/api/photos?view=locked&limit=500');
-      grid.set(r.photos);
+      grid.photos = r.photos;
+      sorter.apply();
       if (!r.photos.length) wrap.append(h('div.empty', h('div.art', icon('lock')), h('h2', 'Nothing here yet'), h('p', 'Select photos in your library and choose “Move to locked folder” (the lock icon).')));
     } catch (e) { toastError(e); }
     // Re-lock when leaving the page.

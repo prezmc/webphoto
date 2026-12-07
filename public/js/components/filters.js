@@ -26,6 +26,8 @@ export function filterBar(ctx, q, current) {
     const qs = new URLSearchParams();
     if (q) qs.set('q', q);
     for (const k of FILTER_KEYS) if (next[k]) qs.set(k, next[k]);
+    const sort = new URLSearchParams(location.search).get('sort'); // keep the chosen order
+    if (sort) qs.set('sort', sort);
     ctx.navigate(`/search${qs.toString() ? `?${qs}` : ''}`, { replace: true });
   };
   const select = (key, label, options) => {

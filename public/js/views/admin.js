@@ -1,6 +1,7 @@
 import { h, icon, toast, toastError, openModal, confirmDialog, bytes, relTime, realDate, plural, switchEl } from '../ui.js';
 import { get, post, patch, put, del } from '../api.js';
-import { computerImport } from '../components/takeout-upload.js';
+import { computerImport, computerImportOptions } from '../components/takeout-upload.js';
+import { watchNasImport, onImportChange } from '../import-tracker.js';
 
 export async function adminView(ctx) {
   let tab = new URLSearchParams(location.search).get('tab') || (location.hash === '#watch' ? 'library' : 'overview');
@@ -8,12 +9,13 @@ export async function adminView(ctx) {
   const seg = h('div.seg', [['overview', 'Overview'], ['users', 'Users'], ['library', 'Import'], ['security', 'Security'], ['audit', 'Audit log']].map(([k, l]) =>
     h('button', { class: tab === k ? 'on' : '', onClick: (e) => { tab = k; history.replaceState(null, '', `/admin?tab=${k}`); for (const b of seg.children) b.classList.toggle('on', b === e.currentTarget); draw(); } }, l)));
   ctx.content.append(h('div.page-head', h('div.grow', h('h1', 'Administration'), h('p', 'Storage, caching, users and security.')), seg), body);
-  let timer = null, takeoutTimer = null;
-  ctx.onCleanup(() => { clearInterval(timer); clearInterval(takeoutTimer); });
+  let timer = null, takeoutTimer = null, runsTimer = null;
+  ctx.onCleanup(() => { clearInterval(timer); clearInterval(takeoutTimer); clearTimeout(runsTimer); });
 
   async function draw() {
     clearInterval(timer);
     clearInterval(takeoutTimer);
+    clearTimeout(runsTimer);
     body.replaceChildren(h('div.loading-more', h('div.spinner')));
     try {
       if (tab === 'overview') await overview();
@@ -163,6 +165,7 @@ export async function adminView(ctx) {
     if (job?.running) poll();
     body.replaceChildren(h('div.stack', { style: { gap: '18px' } },
       await takeoutCard(users),
+      await recentImportsCard(),
       h('section.card.stack',
         h('div.row', icon('folder'), h('h3.grow', 'Import existing photos from the NAS')),
         h('p.muted', { style: { margin: 0 } }, 'Index photos that are already on the share without moving or copying them. Files stay where they are; deleting them in WebPhoto only removes them from the library.'),
@@ -176,9 +179,11 @@ export async function adminView(ctx) {
 
   async function takeoutCard(users) {
     const { job } = await get('/api/admin/takeout');
+    // An import from this computer that's running (or just finished) in this tab: show it as it was.
+    const prior = computerImportOptions();
     const pathIn = h('input.input', { placeholder: 'e.g. Imports/Takeout  (relative to the NAS share)' });
-    const owner = h('select.input', users.map((u) => h('option', { value: u.id, selected: u.id === ctx.user.id }, `${u.displayName} (@${u.username})`)));
-    const opts = { includeEdited: false, includeLiveVideos: true };
+    const owner = h('select.input', users.map((u) => h('option', { value: u.id, selected: u.id === (prior?.ownerId ?? ctx.user.id) }, `${u.displayName} (@${u.username})`)));
+    const opts = { includeEdited: prior?.includeEdited ?? false, includeLiveVideos: prior?.includeLiveVideos ?? true };
     const status = h('div');
     const n = (x) => (x || 0).toLocaleString();
     const drawJob = (j) => {
@@ -211,19 +216,16 @@ export async function adminView(ctx) {
     drawJob(job);
     if (job?.running) poll();
     // Where the export is: picked from this computer (uploaded file by file), or already on the NAS.
-    let where = job?.running ? 'nas' : 'computer';
+    let where = job?.running && !prior ? 'nas' : 'computer';
     const optionSwitches = [];
-    const fromComputer = computerImport({
-      getOptions: () => ({ ownerId: +owner.value, ...opts }),
-      setBusy: (busy) => { for (const el of [owner, ...seg.children, ...optionSwitches]) el.disabled = busy; },
-    });
+    let fromComputer = null;
     const nasPanel = h('div.stack',
       h('p.muted', { style: { margin: 0 } }, 'Copy the Takeout zip files (or the extracted folders) into a folder on the share, then import that folder. Zips are read directly, nothing to unzip. Best for very large libraries: no browser needs to stay open.'),
       h('div.field', h('label', 'Folder with the Takeout files'), pathIn),
       h('div', h('button.btn.primary', { onClick: async () => {
         try {
           const r = await post('/api/admin/takeout', { path: pathIn.value.trim(), ownerId: +owner.value, ...opts, tzOffset: new Date().getTimezoneOffset() });
-          drawJob(r.job); poll();
+          drawJob(r.job); poll(); watchNasImport();
         } catch (e) { toastError(e); }
       } }, icon('download'), 'Start import')),
       status);
@@ -231,9 +233,8 @@ export async function adminView(ctx) {
     const seg = h('div.seg', [['computer', 'On this computer'], ['nas', 'On the NAS']].map(([k, l]) =>
       h('button', { class: where === k ? 'on' : '', onClick: (e) => { where = k; for (const b of seg.children) b.classList.toggle('on', b === e.currentTarget); drawPanels(); } }, l)));
     const drawPanels = () => panels.replaceChildren(where === 'computer' ? fromComputer.el : nasPanel);
-    drawPanels();
     const sw = (checked, key) => { const el = switchEl(checked, (v) => { opts[key] = v; fromComputer.refresh(); }); optionSwitches.push(...el.querySelectorAll?.('input') || []); return el; };
-    return h('section.card.stack',
+    const card = h('section.card.stack',
       h('div.row', icon('download'), h('h3.grow', 'Import from Google Photos')),
       h('p.muted', { style: { margin: 0 } },
         'Export your library at ', h('a', { href: 'https://takeout.google.com', target: '_blank', rel: 'noopener noreferrer' }, 'takeout.google.com'),
@@ -242,10 +243,67 @@ export async function adminView(ctx) {
         h('div.field', h('label', 'Where is your export?'), seg),
         h('div.field', h('label', 'Add to library of'), owner)),
       h('div.row', h('div.grow', h('b', 'Also import edited copies'), h('div.muted.small', 'Google’s “-edited” versions, as separate photos. Originals are always imported.')),
-        sw(false, 'includeEdited')),
+        sw(opts.includeEdited, 'includeEdited')),
       h('div.row', h('div.grow', h('b', 'Keep Live Photo motion'), h('div.muted.small', 'The short clip of each Live Photo, played when you open the photo.')),
-        sw(true, 'includeLiveVideos')),
+        sw(opts.includeLiveVideos, 'includeLiveVideos')),
       panels);
+    // Bound last: a running import locks the controls built above.
+    fromComputer = computerImport({
+      getOptions: () => ({ ownerId: +owner.value, ...opts }),
+      setBusy: (busy) => { for (const el of [owner, ...seg.children, ...optionSwitches]) el.disabled = busy; },
+    });
+    drawPanels();
+    return card;
+  }
+
+  /** Every Google Photos import, from either place, with how it ended. */
+  async function recentImportsCard() {
+    const n = (x) => (x || 0).toLocaleString();
+    const STATE = {
+      running: ['accent', 'Running'], finished: ['ok', 'Finished'], stopped: ['', 'Stopped'],
+      failed: ['bad', 'Failed'], interrupted: ['bad', 'Interrupted'],
+    };
+    const wrap = h('div');
+    const card = h('section.card.stack', h('div.row', icon('history'), h('h3.grow', 'Recent imports')), wrap);
+    async function load() {
+      let runs;
+      try { ({ runs } = await get('/api/admin/imports')); } catch { return; }
+      if (!runs.length) return wrap.replaceChildren(h('p.muted', { style: { margin: 0 } }, 'No Google Photos imports yet.'));
+      wrap.replaceChildren(h('table.tbl', h('thead', h('tr', h('th', 'Started'), h('th', 'From'), h('th', 'Library'), h('th', 'Result'))),
+        h('tbody', runs.map((r) => {
+          const s = r.stats || {};
+          const [cls, label] = STATE[r.state] || ['', r.state];
+          const result = [
+            `${n(s.imported)} new`,
+            s.duplicates ? `${n(s.duplicates)} already in the library` : null,
+            s.already ? `${n(s.already)} from a previous run` : null,
+            s.failed ? `${n(s.failed)} failed` : null,
+          ].filter(Boolean).join(' · ');
+          const hint = r.state === 'interrupted'
+            ? (r.kind === 'nas' ? 'The server restarted. Start the import again to continue.' : 'The browser tab closed or went to sleep. Pick the same export again to continue: files already imported are skipped.')
+            : r.error || null;
+          return h('tr',
+            h('td.small', { title: new Date(r.startedAt).toLocaleString() }, relTime(r.startedAt)),
+            h('td', h('div', r.kind === 'nas' ? 'NAS folder' : 'This computer'), h('div.muted.small.mono', r.label || '')),
+            h('td', r.ownerName || '—'),
+            h('td',
+              h('div.row', { style: { gap: '8px', flexWrap: 'wrap' } }, h('span', { class: `badge ${cls}` }, label),
+                h('span.small', s.total ? `${n(s.done)} of ${n(s.total)}` : ''), h('span.small.muted', result)),
+              hint ? h('div.muted.small', hint) : null));
+        }))));
+      clearTimeout(runsTimer);
+      if (runs.some((r) => r.state === 'running') && card.isConnected !== false) runsTimer = setTimeout(load, 5000);
+    }
+    await load();
+    // An import starting or ending in this tab: show it straight away.
+    let last = null;
+    const off = onImportChange((c) => {
+      const now = c ? `${c.key}:${c.running}` : '';
+      if (last !== null && now !== last && card.isConnected) setTimeout(load, 600);
+      last = now;
+    });
+    ctx.onCleanup(off);
+    return card;
   }
 
   async function watchCard(users) {

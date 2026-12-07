@@ -3,6 +3,7 @@ import { h, icon, toast, toastError, plural, openModal, popover, confirmDialog }
 import { get, post, patch, libraryUrls } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
+import { sortLoaded } from '../components/sortbar.js';
 
 const faceUrl = (pe) => `/api/people/${pe.id}/thumb?v=${pe.updatedAt || 0}`;
 
@@ -68,6 +69,11 @@ export async function personView(ctx, id) {
     }) : ctx.setSelection(null),
   });
   grid.photos = data.photos;
+  const countEl = h('div.muted');
+  const sorter = sortLoaded(grid, { groupable: true, onApply: ({ shown, total, filtered }) => {
+    countEl.textContent = filtered ? `${shown.toLocaleString()} of ${plural(total, 'item')}` : plural(total, 'item');
+  } });
+  sorter.apply();
 
   const avatar = h('img', { src: faceUrl(person), alt: '' });
   const nameEl = h('h1.pname-edit', { contentEditable: 'true', spellcheck: false, 'data-placeholder': 'Add a name' }, person.name || '');
@@ -94,8 +100,9 @@ export async function personView(ctx, id) {
       h('button.btn.sm.ghost', { onClick: () => ctx.navigate('/people') }, icon('back'), 'People'),
       h('div.row', { style: { gap: '18px', marginTop: '12px' } },
         h('div.face.lg', avatar),
-        h('div.grow', nameEl, h('div.muted', plural(grid.photos.length, 'item'))),
+        h('div.grow', nameEl, countEl),
         moreBtn)),
+    sorter.el, sorter.empty,
     grid.el);
   requestAnimationFrame(() => grid.render());
 

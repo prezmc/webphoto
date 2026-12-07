@@ -139,7 +139,7 @@ function addPhotos(albumId, user, ids) {
 r.get('/:id', (req, res) => {
   const { role } = requireAlbum(req.params.id, req.user);
   const a = loadAlbumRow(req.params.id);
-  const photos = db.prepare(`SELECT p.*, ap.added_by,
+  const photos = db.prepare(`SELECT p.*, ap.added_by, ap.added_at,
       (SELECT COUNT(*) FROM likes l WHERE l.album_id = ap.album_id AND l.photo_id = p.id) AS like_count,
       (SELECT COUNT(*) FROM likes l WHERE l.album_id = ap.album_id AND l.photo_id = p.id AND l.user_id = ?) AS liked,
       (SELECT COUNT(*) FROM comments c WHERE c.album_id = ap.album_id AND c.photo_id = p.id) AS comment_count
@@ -148,7 +148,7 @@ r.get('/:id', (req, res) => {
   const activity = db.prepare('SELECT COUNT(*) AS n FROM comments WHERE album_id = ?').get(a.id).n;
   res.json({
     album: { ...albumJson(a, role), commentCount: activity },
-    photos: photos.map((p) => ({ ...photoSummary(p), addedBy: p.added_by, likes: p.like_count, liked: !!p.liked, comments: p.comment_count })),
+    photos: photos.map((p) => ({ ...photoSummary(p), addedBy: p.added_by, addedAt: p.added_at, likes: p.like_count, liked: !!p.liked, comments: p.comment_count })),
   });
 });
 

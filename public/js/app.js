@@ -15,6 +15,7 @@ import { duplicatesView } from './views/duplicates.js';
 import { foldersView } from './views/folders.js';
 import { filterBar, readFilters } from './components/filters.js';
 import { pickFiles, installDropZone, onUploaded } from './components/upload.js';
+import { onImportChange, dismissImport, watchNasImport } from './import-tracker.js';
 
 const root = document.getElementById('app');
 const app = { user: null, appName: 'WebPhoto', status: {} };
@@ -140,6 +141,29 @@ async function route() {
 }
 
 // ---------------- Shell ----------------
+/** Sidebar card for a Google Photos import, on every page while it runs (and once it ends). */
+function importIndicator() {
+  const n = (x) => (x || 0).toLocaleString();
+  const el = h('div.import-pill.hidden', { role: 'button', tabIndex: 0, title: 'Open the import in Admin', onClick: () => navigate('/admin?tab=library') });
+  onImportChange((c) => {
+    el.classList.toggle('hidden', !c);
+    if (!c) return;
+    const pct = c.total ? Math.round((c.done / c.total) * 100) : 0;
+    const title = c.running ? (c.phase === 'reading' ? 'Reading Google export…' : `Importing from Google · ${pct}%`)
+      : c.error ? 'Google import failed' : c.stopped ? 'Google import stopped' : 'Google import finished';
+    const sub = c.running ? (c.total ? `${n(c.done)} of ${n(c.total)}${c.kind === 'nas' ? ' · on the NAS' : ' · keep this tab open'}` : '')
+      : `${n(c.imported)} new${c.failed ? ` · ${n(c.failed)} failed` : ''}`;
+    el.classList.toggle('done', !c.running);
+    el.replaceChildren(...[
+      c.running ? h('div.spinner') : icon(c.error || c.stopped ? 'x' : 'check'),
+      h('div.ip-body', h('div.ip-title', title), sub ? h('div.ip-sub', sub) : null, c.running ? h('div.bar', h('div', { style: { width: `${pct}%` } })) : null),
+      c.running ? null : h('button.icon-btn.ip-close', { title: 'Dismiss', onClick: (e) => { e.stopPropagation(); dismissImport(); } }, icon('x')),
+    ].filter(Boolean));
+  });
+  watchNasImport();
+  return el;
+}
+
 function buildShell() {
   clear(root);
   const navItem = (path, ic, label) => h('a.nav-item', { href: path, 'data-link': '', 'data-path': path }, icon(ic), label);
@@ -165,6 +189,7 @@ function buildShell() {
     navItem('/backup', 'cloud', 'Backup'),
     navItem('/settings', 'sliders', 'Settings'),
     adminLink,
+    app.user.role === 'admin' ? importIndicator() : null,
     meter);
 
   const search = h('input', { type: 'search', placeholder: app.status.smartSearch ? 'Search anything — “dog on the beach”, “snowy mountains”, 2024…' : 'Search your photos', 'aria-label': 'Search' });

@@ -9,6 +9,7 @@ import { storageHealth, checkStorage, diskUsage } from '../storage.js';
 import { cacheStats, clearCache } from '../cache.js';
 import { prewarmStats, restartPrewarm } from '../prewarm.js';
 import { startTakeout, takeoutStatus, cancelTakeout, importItem, takeoutSeen } from '../takeout.js';
+import { createRun, updateRun, listRuns, getRun, cleanStats } from '../import-runs.js';
 import multer from 'multer';
 import path from 'node:path';
 import { requireWritable } from '../storage.js';
@@ -195,7 +196,7 @@ r.post('/takeout', (req, res) => {
     const job = startTakeout({
       relPath: String(b.path || '').replace(/^\/+/, ''), ownerId,
       includeEdited: !!b.includeEdited, includeLiveVideos: b.includeLiveVideos !== false,
-      tzOffset: Number.isFinite(+b.tzOffset) ? +b.tzOffset : 0,
+      tzOffset: Number.isFinite(+b.tzOffset) ? +b.tzOffset : 0, startedBy: req.user.id,
     });
     audit(req, 'takeout_started', job.path);
     res.json({ job });
@@ -245,6 +246,25 @@ r.post('/takeout/item', requireWritable, takeoutUpload.single('file'), async (re
   } finally {
     if (req.file) fsp.unlink(req.file.path).catch(() => {});
   }
+});
+
+// ---- Import history: NAS jobs record themselves; browser imports report in as they go ----
+r.get('/imports', (_req, res) => {
+  const j = takeoutStatus();
+  res.json({ runs: listRuns({ activeNasRun: j?.running ? j.runId : null }) });
+});
+r.post('/imports', (req, res) => {
+  const b = req.body || {};
+  const owner = takeoutOwner(b.ownerId, req);
+  const id = createRun({ kind: 'computer', ownerId: owner.id, startedBy: req.user.id, label: str(b.label, 300), stats: cleanStats(b.stats) });
+  res.json({ id });
+});
+r.patch('/imports/:id', (req, res) => {
+  const run = getRun(+req.params.id);
+  if (!run || run.kind !== 'computer') throw httpError(404, 'No such import');
+  const b = req.body || {};
+  updateRun(run.id, { stats: cleanStats(b.stats), state: b.state, error: str(b.error, 500) });
+  res.json({ ok: true });
 });
 
 // ---- Security: two-step policy and blocked sign-in attempts ----

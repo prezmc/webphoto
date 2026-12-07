@@ -4,6 +4,7 @@ import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
 import { shareAlbumDialog, photoPicker, addToAlbumDialog } from '../components/dialogs.js';
 import { pickFiles, onUploaded } from '../components/upload.js';
+import { sortBar, sortLoaded, sortAlbums, readSort, PHOTO_SORTS, ALBUM_SORTS } from '../components/sortbar.js';
 
 const VIS_BADGE = { link: ['link', 'Link'], public: ['globe', 'Public'] };
 
@@ -31,17 +32,28 @@ export async function albumsView(ctx) {
 
   try {
     const { albums } = await get('/api/albums');
-    const mine = albums.filter((a) => a.role === 'owner');
-    const shared = albums.filter((a) => a.role !== 'owner');
     if (!albums.length) {
       wrap.append(h('div.empty', h('div.art', icon('album')), h('h2', 'No albums yet'), h('p', 'Group photos into albums to share them with family, friends or the world.'),
         h('button.btn.primary', { onClick: createAlbum }, icon('plus'), 'Create an album')));
       return;
     }
-    wrap.append(h('div.album-grid',
-      h('div.album-card.album-new', { onClick: createAlbum }, h('div.cover', icon('plus')), h('h3', 'New album'), h('div.meta', ' ')),
-      mine.map((a) => albumCard(a, ctx))));
-    if (shared.length) wrap.append(h('div.section-title', 'Shared with you'), h('div.album-grid', shared.map((a) => albumCard(a, ctx))));
+    const list = h('div');
+    const draw = (st) => {
+      const sorted = sortAlbums(albums, st);
+      const mine = sorted.filter((a) => a.role === 'owner');
+      const shared = sorted.filter((a) => a.role !== 'owner');
+      const dated = st.from || st.to;
+      list.replaceChildren(...[
+        h('div.album-grid',
+          dated ? null : h('div.album-card.album-new', { onClick: createAlbum }, h('div.cover', icon('plus')), h('h3', 'New album'), h('div.meta', ' ')),
+          mine.map((a) => albumCard(a, ctx))),
+        dated && !sorted.length ? h('div.empty', h('div.art', icon('calendar')), h('h2', 'No albums from these dates'), h('p', 'Albums show up here when any of their photos fall in the range.')) : null,
+        shared.length ? h('div.section-title', 'Shared with you') : null,
+        shared.length ? h('div.album-grid', shared.map((a) => albumCard(a, ctx))) : null].filter(Boolean));
+    };
+    const state = readSort(ALBUM_SORTS, 'recent');
+    wrap.append(albums.length > 1 ? sortBar({ state, sorts: ALBUM_SORTS, defaultSort: 'recent', onChange: draw }) : h('div'), list);
+    draw(state);
   } catch (e) { toastError(e); }
 }
 
@@ -72,6 +84,9 @@ export async function albumView(ctx, id) {
     onSelect: (ids) => showSelection(ids),
   });
   grid.photos = data.photos;
+  // Oldest first by default: an album reads like a story.
+  let shownInfo = null;
+  const sorter = sortLoaded(grid, { sorts: PHOTO_SORTS, defaultSort: 'oldest', onApply: (info) => { shownInfo = info; updateCount(); } });
 
   const titleEl = h('h1', { contentEditable: owner ? 'true' : 'false', spellcheck: false }, album.title);
   const descEl = h('p.desc', { contentEditable: owner ? 'true' : 'false', 'data-placeholder': owner ? 'Add a description' : '' }, album.description || '');
@@ -95,8 +110,12 @@ export async function albumView(ctx, id) {
   };
   drawBadge();
   const countEl = h('span');
-  const updateCount = () => { countEl.textContent = `${plural(grid.photos.length, 'item')} ${dateRange(album.firstAt, album.lastAt) ? `· ${dateRange(album.firstAt, album.lastAt)}` : ''}`; };
-  updateCount();
+  const updateCount = () => {
+    const total = shownInfo?.filtered ? shownInfo.total - (shownInfo.shown - grid.photos.length) : grid.photos.length;
+    const n = shownInfo?.filtered ? `${grid.photos.length.toLocaleString()} of ${plural(total, 'item')}` : plural(grid.photos.length, 'item');
+    countEl.textContent = `${n} ${dateRange(album.firstAt, album.lastAt) ? `· ${dateRange(album.firstAt, album.lastAt)}` : ''}`;
+  };
+  sorter.apply();
 
   const moreBtn = h('button.icon-btn', { title: 'More' }, icon('more'));
   moreBtn.addEventListener('click', () => popover(moreBtn, [
@@ -123,6 +142,7 @@ export async function albumView(ctx, id) {
     grid.photos.length ? null : h('div.empty', h('div.art', icon('image_plus')), h('h2', 'This album is empty'),
       h('p', canAdd ? 'Add photos from your library or drop new ones here.' : 'Nothing has been added yet.'),
       canAdd ? h('div.row', h('button.btn.primary', { onClick: addPhotos }, icon('image_plus'), 'Select photos'), h('button.btn', { onClick: () => pickFiles({ albumId: album.id }) }, icon('upload'), 'Upload')) : null),
+    data.photos.length > 1 ? sorter.el : null, sorter.empty,
     grid.el].filter(Boolean));
   requestAnimationFrame(() => grid.render());
 

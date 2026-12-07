@@ -5,6 +5,7 @@ import { openViewer } from '../components/viewer.js';
 import { addToAlbumDialog, tagDialog } from '../components/dialogs.js';
 import { pickFiles, onUploaded } from '../components/upload.js';
 import { memoriesStrip } from '../components/memories.js';
+import { sortBar, readSort, PHOTO_SORTS } from '../components/sortbar.js';
 
 const VIEWS = {
   library: { empty: ['image', 'Your library is empty', 'Upload photos to get started — or drag them anywhere onto this page.'] },
@@ -23,11 +24,18 @@ const VIEWS = {
  */
 export function libraryView(ctx, view, q = '', opts = {}) {
   const cfg = VIEWS[view];
-  let cursor = null, loading = false, done = false;
+  let cursor = null, loading = false, done = false, gen = 0;
+  // Sort order and dates. A text search is ranked by best match unless another order is picked;
+  // the search filter bar has its own dates.
+  const sorts = q ? [['relevance', 'Best match'], ...PHOTO_SORTS] : PHOTO_SORTS;
+  const defaultSort = q ? 'relevance' : 'newest';
+  let order = readSort(sorts, defaultSort);
+  const ownDates = view !== 'search';
+  if (!ownDates) order = { ...order, from: '', to: '' };
 
   const grid = new PhotoGrid({
     urls: libraryUrls,
-    grouped: true,
+    grouped: order.sort !== 'added',
     showFavorites: view !== 'favorites',
     onOpen: (i) => openViewer({
       photos: grid.photos, index: i, urls: libraryUrls, mode: 'library', userId: ctx.user.id,
@@ -53,21 +61,29 @@ export function libraryView(ctx, view, q = '', opts = {}) {
     view === 'trash' ? h('button.btn', { onClick: emptyTrash }, icon('trash'), 'Empty trash') : null) : null;
   const emptyEl = h('div.empty.hidden', h('div.art', icon(cfg.empty[0])), h('h2', cfg.empty[1]), h('p', cfg.empty[2]),
     view === 'library' ? h('button.btn.primary', { onClick: () => pickFiles() }, icon('upload'), 'Upload photos') : null);
+  const datedEmpty = h('div.empty.hidden', h('div.art', icon('calendar')), h('h2', 'Nothing from these dates'), h('p', 'Try a wider date range.'));
   const more = h('div.loading-more', h('div.spinner'));
   const sentinel = h('div.sentinel');
   const memEl = view === 'library' ? memoriesStrip(ctx) : null;
-  ctx.content.append(...[head || h('div', { style: { height: '8px' } }), memEl, opts.below, emptyEl, grid.el, more, sentinel].filter(Boolean));
+  const sorter = sortBar({ state: order, sorts, defaultSort, dates: ownDates, onChange: (st) => { order = st; reload(); } });
+  ctx.content.append(...[head || h('div', { style: { height: '8px' } }), memEl, opts.below, sorter, emptyEl, datedEmpty, grid.el, more, sentinel].filter(Boolean));
 
   async function load() {
     if (loading || done) return;
     loading = true;
+    const mine = gen;
     more.classList.remove('hidden');
     try {
-      const qs = new URLSearchParams({ view: view === 'search' || view === 'folder' ? 'library' : view, limit: 200 });
+      const qs = new URLSearchParams({ view: view === 'folder' ? 'library' : view, limit: 200 });
       if (q) qs.set('q', q);
       for (const [k, v] of Object.entries(opts.filters || {})) qs.set(k, v);
+      if (order.sort !== 'relevance' && (q || order.sort !== 'newest')) qs.set('sort', order.sort);
+      if (order.from) qs.set('from', order.from);
+      if (order.to) qs.set('to', order.to);
       if (cursor) qs.set('cursor', cursor);
       const r = await get(`/api/photos?${qs}`);
+      if (mine !== gen) return; // the order changed while this page loaded
+      grid.grouped = order.sort !== 'added';
       if (r.smart) {
         // Ranked by relevance, so show as one grid instead of grouping by day.
         grid.grouped = false;
@@ -80,14 +96,22 @@ export function libraryView(ctx, view, q = '', opts = {}) {
       grid.append(r.photos);
       cursor = r.nextCursor;
       done = !cursor;
-      emptyEl.classList.toggle('hidden', grid.photos.length > 0 || !!opts.quietEmpty);
-    } catch (e) { toastError(e); done = true; } finally {
+      const dated = !!(order.from || order.to);
+      emptyEl.classList.toggle('hidden', grid.photos.length > 0 || !!opts.quietEmpty || dated);
+      datedEmpty.classList.toggle('hidden', grid.photos.length > 0 || !dated);
+    } catch (e) { if (mine === gen) { toastError(e); done = true; } } finally {
       loading = false;
       more.classList.toggle('hidden', done);
       if (!done && sentinel.getBoundingClientRect().top < ctx.main.clientHeight + 1200) load();
     }
   }
-  function reload() { cursor = null; done = false; grid.photos = []; grid.tiles.clear(); grid.clearSelection(); load(); }
+  function reload() {
+    gen++; cursor = null; done = false; grid.photos = []; grid.tiles.clear(); grid.clearSelection();
+    emptyEl.classList.add('hidden'); datedEmpty.classList.add('hidden');
+    subEl.classList.remove('smart-sub');
+    if (!sub) subEl.classList.add('hidden'); else subEl.textContent = sub;
+    grid.render(); load();
+  }
 
   const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && load(), { root: ctx.main, rootMargin: '1200px' });
   io.observe(sentinel);
@@ -156,7 +180,7 @@ export function libraryView(ctx, view, q = '', opts = {}) {
 
   // New uploads appear in place without a reload.
   const off = onUploaded((photo, info) => {
-    if (!photo || info.duplicate || view !== 'library') return;
+    if (!photo || info.duplicate || view !== 'library' || order.sort !== 'newest' || order.from || order.to) return;
     if (grid.photos.some((p) => p.id === photo.id)) return;
     const i = grid.photos.findIndex((p) => p.takenAt < photo.takenAt || (p.takenAt === photo.takenAt && p.id < photo.id));
     if (i === -1 && !done) return; // belongs to a page not loaded yet

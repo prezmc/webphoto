@@ -141,6 +141,17 @@ textarea.input { height: auto; min-height: 84px; padding: 10px 14px; resize: ver
 .storage-meter { margin-top: auto; padding: 14px; border-radius: var(--radius); background: var(--surface-2); font-size: 12px; color: var(--muted); }
 .storage-meter .bar { height: 6px; border-radius: 99px; background: var(--surface-3); margin: 8px 0 6px; overflow: hidden; }
 .storage-meter .bar > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: 99px; }
+.import-pill { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius); background: var(--accent-soft); color: var(--text); font-size: 12px; cursor: pointer; }
+.import-pill.done { background: var(--surface-2); }
+.import-pill:not(.hidden) + .storage-meter { margin-top: 8px; }
+.import-pill > .spinner { width: 16px; height: 16px; flex: none; }
+.import-pill > svg.icon { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.import-pill .ip-body { flex: 1; min-width: 0; }
+.import-pill .ip-title { font-weight: 650; }
+.import-pill .ip-sub { color: var(--muted); margin-top: 2px; }
+.import-pill .bar { height: 4px; border-radius: 99px; background: var(--surface-3); margin-top: 6px; overflow: hidden; }
+.import-pill .bar > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.import-pill .ip-close { width: 26px; height: 26px; flex: none; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--success); box-shadow: 0 0 0 3px rgba(47, 179, 107, .18); }
 .dot.bad { background: var(--danger); box-shadow: 0 0 0 3px rgba(229, 72, 77, .18); }
 .dot.warn { background: var(--warning); box-shadow: 0 0 0 3px rgba(242, 169, 59, .2); }
@@ -356,6 +367,13 @@ textarea.input { height: auto; min-height: 84px; padding: 10px 14px; resize: ver
 .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
 .filter-bar select, .filter-bar input { width: auto; padding: 6px 10px; font-size: 13px; min-width: 0; max-width: 220px; }
 .filter-bar .chip.on { background: var(--accent); color: #fff; }
+.sortbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
+.sortbar .sb-field { position: relative; display: inline-flex; align-items: center; }
+.sortbar .sb-field > svg.icon { position: absolute; left: 9px; width: 14px; height: 14px; color: var(--muted); pointer-events: none; }
+.sortbar select, .sortbar input { width: auto; padding: 6px 10px 6px 30px; font-size: 13px; min-width: 0; }
+.sortbar > input { padding-left: 10px; }
+.sortbar.dated input { border-color: var(--accent); }
+.album-hero + .sortbar, .person-hero + .sortbar { margin-top: 4px; }
 .folder-crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: var(--muted); font-size: 14px; margin-bottom: 14px; }
 .folder-crumbs a { color: var(--text-2); font-weight: 600; }
 .folder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; margin-bottom: 22px; }
