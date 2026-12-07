@@ -254,6 +254,8 @@ addColumn('users', 'totp_pending', 'TEXT');
 addColumn('users', 'totp_last_step', 'INTEGER');
 addColumn('users', 'webauthn_handle', 'TEXT');
 addColumn('sessions', 'auth_method', 'TEXT');
+addColumn('sessions', 'reauth_at', 'INTEGER');
+addColumn('users', 'device_epoch', 'INTEGER NOT NULL DEFAULT 0');
 db.exec(`CREATE TABLE IF NOT EXISTS recovery_codes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

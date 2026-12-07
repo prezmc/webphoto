@@ -13,7 +13,7 @@ import { Transform } from 'node:stream';
 import { Router } from 'express';
 import { config } from './config.js';
 import { db, now, audit } from './db.js';
-import { sha256 } from './auth.js';
+import { sha256, meetsMfaPolicy } from './auth.js';
 import { checkThrottle, recordFailure, recordSuccess, ipLimiter } from './throttle.js';
 import { storageHealth, resolveSafe } from './storage.js';
 import { ingestFile } from './ingest.js';
@@ -36,7 +36,7 @@ function authenticate(req) {
   if (!username || !token) return null;
   const blocked = checkThrottle(req, 'dav', username);
   if (blocked) return { blocked };
-  const row = db.prepare(`SELECT ap.id AS ap_id, u.id, u.username, u.disabled FROM app_passwords ap JOIN users u ON u.id = ap.user_id
+  const row = db.prepare(`SELECT ap.id AS ap_id, u.id, u.username, u.disabled, u.totp_enabled FROM app_passwords ap JOIN users u ON u.id = ap.user_id
     WHERE ap.token_hash = ? AND u.username = ? COLLATE NOCASE`).get(sha256(token), username);
   if (!row || row.disabled) {
     audit(req, 'dav_auth_failed', username.slice(0, 64));
@@ -44,6 +44,7 @@ function authenticate(req) {
     return b ? { blocked: b } : null;
   }
   recordSuccess(req, 'dav', username);
+  if (!meetsMfaPolicy(row)) return null; // must set up two-step sign-in first (Admin → Security policy)
   db.prepare('UPDATE app_passwords SET last_used_at = ?, last_ip = ? WHERE id = ?').run(now(), req.ip, row.ap_id);
   return { id: row.id, username: row.username };
 }

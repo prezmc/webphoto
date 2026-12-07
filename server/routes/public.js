@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { config } from '../config.js';
 import { db, now, httpError, audit } from '../db.js';
 import { hmac, safeEqual, verifyPassword } from '../auth.js';
-import { throttleOrThrow, failAndThrow, recordSuccess, ipLimiter } from '../throttle.js';
+import { beginAttempt, ipLimiter } from '../throttle.js';
 import { photoSummary, photoDetails, sendDerivative, sendOriginal, sendCleanOriginal, sendZip, sendVideo } from '../library.js';
 import { albumJson, shareMeta } from './albums.js';
 import path from 'node:path';
@@ -100,12 +100,12 @@ r.get('/albums/:token', (req, res) => {
 r.post('/albums/:token/unlock', unlockLimiter, async (req, res) => {
   const a = loadShare(req.params.token);
   if (!a.share_password_hash) return res.json({ ok: true });
-  throttleOrThrow(req, res, 'share', a.id);
+  const attempt = beginAttempt(req, res, 'share', a.id);
   if (!(await verifyPassword(req.body?.password, a.share_password_hash))) {
     audit(req, 'share_unlock_failed', a.title);
-    failAndThrow(req, res, 'share', a.id, 401, 'Incorrect password', { needPassword: true });
+    attempt.fail(401, 'Incorrect password', { needPassword: true });
   }
-  recordSuccess(req, 'share', a.id);
+  attempt.ok();
   res.cookie(cookieName(a), unlockValue(a, now() + UNLOCK_MS), {
     httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, maxAge: UNLOCK_MS, path: '/api/public/',
   });

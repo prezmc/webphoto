@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { config } from './config.js';
 import { db, now, getSetting, audit } from './db.js';
-import { rememberDevice, throttleOrThrow, failAndThrow, recordSuccess, checkThrottle, recordFailure } from './throttle.js';
+import { rememberDevice, throttleOrThrow, failAndThrow, recordSuccess, checkThrottle, recordFailure, beginAttempt } from './throttle.js';
+import { useRecoveryCode } from './mfa.js';
 
 export const SESSION_COOKIE = 'wp_session';
 const DAY = 86400000;
@@ -91,6 +92,7 @@ function loadApiKey(req, res, next) {
     if (b) return res.status(429).set('Retry-After', String(b.retryAfter)).json({ error: b.message });
     return res.status(401).json({ error: 'Invalid or expired API key' });
   }
+  if (!meetsMfaPolicy(row)) return res.status(403).json({ error: 'Your administrator requires two-step verification: sign in and set it up before using API keys', needMfaSetup: true });
   const path = req.originalUrl.split('?')[0];
   if (API_KEY_BLOCKED.some((re) => re.test(path))) return res.status(403).json({ error: 'API keys cannot use this endpoint' });
   if (row.scope !== 'full' && !['GET', 'HEAD'].includes(req.method) && !READ_POSTS.some((re) => re.test(path))) {
@@ -107,7 +109,7 @@ export function loadUser(req, res, next) {
   const token = req.cookies?.[SESSION_COOKIE];
   if (!token) return loadApiKey(req, res, next);
   const row = db
-    .prepare('SELECT s.id AS sid, s.last_seen_at, s.expires_at, s.unlocked_until, s.created_at AS s_created, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?')
+    .prepare('SELECT s.id AS sid, s.last_seen_at, s.expires_at, s.unlocked_until, s.created_at AS s_created, s.reauth_at AS s_reauth, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?')
     .get(sha256(token));
   if (!row || row.expires_at < now() || row.disabled) return next();
   // Sliding expiry, written at most every 5 minutes.
@@ -119,38 +121,73 @@ export function loadUser(req, res, next) {
   Object.defineProperty(req.user, 'unlocked', { value: !!row.unlocked_until && row.unlocked_until > now(), enumerable: false });
   req.sessionId = row.sid;
   req.sessionCreatedAt = row.s_created;
+  req.sessionReauthAt = row.s_reauth;
   next();
 }
 
 // Two-step policy: while an account that must use two-step sign-in hasn't set it up, its
-// browser session only reaches /api/auth (status, sign-out and the security settings).
+// browser session only reaches sign-out and the endpoints that set up two-step sign-in.
+const MFA_SETUP_PATHS = /^\/auth\/(status|me|logout|setup|login|login\/mfa|passkey\/(options|verify)|me\/totp\/(setup|enable)|me\/passkeys(\/options)?|me\/recovery-codes)\/?$/i;
 export function mfaPolicyGuard(req, res, next) {
-  if (!req.user?.mfaSetupRequired || req.apiKey) return next();
-  if (/^\/auth(\/|$)/.test(req.path)) return next();
+  if (!req.user?.mfaSetupRequired) return next();
+  if (!req.apiKey && MFA_SETUP_PATHS.test(req.path)) return next();
   res.status(403).json({ error: 'Your administrator requires two-step verification. Set it up in Settings to continue.', needMfaSetup: true });
 }
+/** For API keys and WebDAV app passwords: false while the policy requires two-step sign-in the user hasn't set up. */
+export const meetsMfaPolicy = (u) => !require2faPolicy() || mfaEnabled(u);
 
-// Sensitive account changes (adding sign-in methods, app passwords, keys) need a recent sign-in
-// or the password again, so a stolen session cookie can't quietly add its own way back in.
+// Sensitive account changes (adding sign-in methods, app passwords, keys) need a sign-in or a
+// confirmation within the last 15 minutes, so a stolen session cookie can't quietly add its own
+// way back in. With two-step sign-in on, the confirmation needs the second step too:
+// password + code (authenticator or recovery code), or a passkey (/me/reauth/passkey).
 const RECENT_AUTH_MS = 15 * 60000;
+export const markReauth = (req) => {
+  if (req.sessionId) db.prepare('UPDATE sessions SET reauth_at = ? WHERE id = ?').run(now(), req.sessionId);
+};
 export async function requireRecentAuth(req, res) {
   if (req.apiKey) throw Object.assign(new Error('Not available to API keys'), { status: 403 });
-  if (req.sessionCreatedAt && now() - req.sessionCreatedAt < RECENT_AUTH_MS) return;
-  const password = req.body?.password;
-  if (!password) throw Object.assign(new Error('Enter your password to continue'), { status: 403, extra: { needPassword: true } });
-  throttleOrThrow(req, res, 'login', req.user.username);
-  const u = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
-  if (!(await verifyPassword(password, u?.password_hash))) {
+  const last = Math.max(req.sessionCreatedAt || 0, req.sessionReauthAt || 0);
+  if (now() - last < RECENT_AUTH_MS) return;
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  const mfa = mfaEnabled(u);
+  const need = { needPassword: true, needCode: mfa && (!!u.totp_enabled || recoveryLeft(u.id) > 0), passkey: passkeyCount(u.id) > 0 && mfa };
+  const { password, code } = req.body || {};
+  if (mfa && !need.needCode) throw Object.assign(new Error('Confirm it’s you with your passkey'), { status: 403, extra: need });
+  if (!password || (mfa && !code)) {
+    throw Object.assign(new Error(mfa ? 'Confirm it’s you with your password and a code, or with a passkey' : 'Enter your password to continue'), { status: 403, extra: need });
+  }
+  const attempt = beginAttempt(req, res, 'login', u.username);
+  if (!(await verifyPassword(password, u.password_hash))) {
     audit(req, 'reauth_failed');
-    failAndThrow(req, res, 'login', req.user.username, 403, 'Password is incorrect', { needPassword: true });
+    attempt.fail(403, 'Password is incorrect', need);
   }
-  recordSuccess(req, 'login', req.user.username);
-  // A fresh confirmation counts as a recent sign-in for the next few minutes.
-  if (req.sessionId) {
-    db.prepare('UPDATE sessions SET created_at = ? WHERE id = ?').run(now(), req.sessionId);
-    req.sessionCreatedAt = now();
+  attempt.ok();
+  if (mfa) {
+    throttleOrThrow(req, res, 'mfa', u.username);
+    const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(u.id);
+    if (!checkCode(fresh, code)) {
+      audit(req, 'reauth_failed', 'code');
+      failAndThrow(req, res, 'mfa', u.username, 403, 'That code is not valid', need);
+    }
+    recordSuccess(req, 'mfa', u.username);
   }
+  markReauth(req);
+  req.sessionReauthAt = now();
 }
+
+/** An authenticator code (claimed atomically, never reused) or an unused recovery code. Returns 'totp' | 'recovery' | null. */
+export function checkCode(u, code) {
+  const c = String(code ?? '').trim();
+  if (/^\d{6}$/.test(c.replace(/\s/g, ''))) {
+    if (!u.totp_enabled) return null;
+    const step = verifyTotp(u.totp_secret, c, u.totp_last_step);
+    if (step === false) return null;
+    const claimed = db.prepare('UPDATE users SET totp_last_step = ? WHERE id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)').run(step, u.id, step).changes;
+    return claimed ? 'totp' : null;
+  }
+  return useRecoveryCode(u.id, c) ? 'recovery' : null;
+}
+const recoveryLeft = (userId) => db.prepare('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL').get(userId).n;
 
 /** Router guard: browser sessions only (admin, account security, locked folder, key management). */
 export function noApiKeys(req, res, next) {

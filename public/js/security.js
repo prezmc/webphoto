@@ -24,26 +24,48 @@ export function passkeySupport() {
   return { ok: true };
 }
 
-/** Runs fn(extraBody); if the server wants the password again, asks for it and retries once. */
+/**
+ * Runs fn(extraBody); if the server wants you to confirm it's you (password, plus a code or a
+ * passkey when two-step sign-in is on), asks and retries once.
+ */
 export async function withPassword(fn) {
   try { return await fn({}); } catch (e) {
     if (!e.data?.needPassword) throw e;
-    const password = await askPassword(e.message);
-    if (password == null) return null;
-    return fn({ password });
+    const extra = await askConfirm(e);
+    if (extra == null) return null;
+    return fn(extra);
   }
 }
-function askPassword(message) {
+function askConfirm(e) {
+  const { needCode, passkey } = e.data;
   return new Promise((resolve) => {
     let value = null;
     const pw = h('input.input', { type: 'password', autocomplete: 'current-password', placeholder: 'Your password' });
+    const code = needCode ? h('input.input', { autocomplete: 'one-time-code', placeholder: 'Code from your app, or a recovery code' }) : null;
+    const submit = () => { value = { password: pw.value, ...(code ? { code: code.value.trim() } : {}) }; };
+    const support = passkeySupport();
+    const pkBtn = passkey && support.ok ? h('button.btn', { type: 'button', onClick: async () => {
+      pkBtn.disabled = true;
+      try {
+        const { options } = await post('/api/auth/me/reauth/passkey/options');
+        const { startAuthentication } = await webauthn();
+        const response = await startAuthentication({ optionsJSON: options });
+        await post('/api/auth/me/reauth/passkey', { response });
+        value = {};
+        m.close();
+      } catch (x) { if (x.name !== 'NotAllowedError') toastError(x); } finally { pkBtn.disabled = false; }
+    } }, icon('key'), 'Use a passkey instead') : null;
     const m = openModal({
       title: 'Confirm it’s you',
-      body: h('div.stack', h('p.muted', { style: { margin: 0 } }, message === 'Enter your password to continue' ? 'For your security, enter your password to change sign-in settings.' : message), pw),
-      actions: [{ label: 'Cancel' }, { label: 'Continue', primary: true, onClick: () => { value = pw.value; } }],
+      body: h('div.stack',
+        h('p.muted', { style: { margin: 0 } }, needCode || passkey
+          ? 'For your security, confirm with your password and a code from your authenticator app (or a recovery code).'
+          : 'For your security, enter your password to change sign-in settings.'),
+        pw, code, pkBtn),
+      actions: [{ label: 'Cancel' }, { label: 'Continue', primary: true, onClick: submit }],
       onClose: () => resolve(value),
     });
-    pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') { value = pw.value; m.close(); } });
+    for (const el of [pw, code]) el?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { submit(); m.close(); } });
   });
 }
 

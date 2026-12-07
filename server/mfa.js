@@ -121,6 +121,7 @@ function userHandle(userId) {
 const credJson = (p) => ({ id: p.cred_id, transports: p.transports ? JSON.parse(p.transports) : undefined });
 
 export async function registrationOptions(req, user) {
+  if (challenges.size >= MAX_CHALLENGES) throw Object.assign(new Error('Too many requests right now. Try again in a minute.'), { status: 503 });
   const { rpID } = relyingParty(req);
   const existing = db.prepare('SELECT cred_id, transports FROM passkeys WHERE user_id = ?').all(user.id);
   const opts = await generateRegistrationOptions({
@@ -170,23 +171,27 @@ export async function verifyRegistration(req, user, response, name) {
 }
 
 /** Options for signing in: with a ticket (second step) only that user's passkeys; without, any discoverable one. */
-export async function authenticationOptions(req, ticket) {
+// kind 'login': with a ticket (second step) or without (passwordless).
+// kind 'reauth': a signed-in user confirming it's them (ticket = { userId }); needs user verification.
+const MAX_CHALLENGES = 5000;
+export async function authenticationOptions(req, ticket, kind = 'login') {
+  if (challenges.size >= MAX_CHALLENGES) throw Object.assign(new Error('Too many sign-in requests right now. Try again in a minute.'), { status: 503 });
   const { rpID } = relyingParty(req);
   const allow = ticket ? db.prepare('SELECT cred_id, transports FROM passkeys WHERE user_id = ? AND rp_id = ?').all(ticket.userId, rpID) : [];
   if (ticket && !allow.length) throw Object.assign(new Error(`You have no passkey for ${rpID}. Use your authenticator app or a recovery code.`), { status: 400 });
   const opts = await generateAuthenticationOptions({
     rpID,
     allowCredentials: allow.map(credJson),
-    userVerification: ticket ? 'preferred' : 'required',
+    userVerification: ticket && kind === 'login' ? 'preferred' : 'required',
   });
-  challenges.set(opts.challenge, { kind: 'login', userId: ticket?.userId ?? null, ticketKey: ticket?.key ?? null, rpID, exp: now() + CHALLENGE_MS });
+  challenges.set(opts.challenge, { kind, userId: ticket?.userId ?? null, ticketKey: ticket?.key ?? null, rpID, exp: now() + CHALLENGE_MS });
   return opts;
 }
 
 /** Verifies a sign-in assertion; returns { user, passkey, ticketKey } or throws 401. */
-export async function verifyAuthentication(req, response) {
+export async function verifyAuthentication(req, response, kind = 'login') {
   const fail = (msg = 'That passkey could not be verified') => Object.assign(new Error(msg), { status: 401 });
-  const ch = takeChallenge(response, 'login');
+  const ch = takeChallenge(response, kind);
   if (!ch) throw fail('This passkey request expired. Try again.');
   const pk = db.prepare('SELECT * FROM passkeys WHERE cred_id = ?').get(String(response?.id || ''));
   if (!pk) throw fail('This passkey is not registered here (it may have been removed).');
@@ -203,7 +208,7 @@ export async function verifyAuthentication(req, response) {
       response, expectedChallenge: ch.challenge, expectedOrigin: origins, expectedRPID: ch.rpID,
       credential: { id: pk.cred_id, publicKey: new Uint8Array(pk.public_key), counter: pk.counter, transports: credJson(pk).transports },
       // Passwordless sign-in must prove the person (biometric or device PIN), not just the device.
-      requireUserVerification: ch.userId == null,
+      requireUserVerification: ch.userId == null || kind === 'reauth',
     });
   } catch (e) {
     throw Object.assign(fail(), { detail: e.message, userId: pk.user_id });

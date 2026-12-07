@@ -7,9 +7,9 @@ import { facesEnabled } from '../faces.js';
 import { db, now, audit, auditFor, httpError } from '../db.js';
 import {
   createSession, destroySession, hashPassword, verifyPassword, validatePassword, validateUsername,
-  publicUser, requireAuth, noApiKeys, newTotpSecret, verifyTotp, sha256, mfaEnabled, requireRecentAuth,
+  publicUser, requireAuth, noApiKeys, markReauth, newTotpSecret, verifyTotp, sha256, mfaEnabled, requireRecentAuth,
 } from '../auth.js';
-import { throttleOrThrow, failAndThrow, recordSuccess, trustedDevice, ipLimiter } from '../throttle.js';
+import { throttleOrThrow, failAndThrow, recordSuccess, trustedDevice, ipLimiter, beginAttempt, bumpDeviceEpoch } from '../throttle.js';
 import {
   newRecoveryCodes, useRecoveryCode, recoveryCodesLeft, ensureRecoveryCodes, dropRecoveryIfNoFactors,
   newTicket, getTicket, ticketFailed, consumeTicket,
@@ -54,7 +54,9 @@ function checkSecondFactor(u, { code, recoveryCode }) {
   if (code && u.totp_enabled) {
     const step = verifyTotp(u.totp_secret, code, u.totp_last_step);
     if (step === false) return null;
-    db.prepare('UPDATE users SET totp_last_step = ? WHERE id = ?').run(step, u.id);
+    // Claim the step atomically, so two parallel requests can't both use one code.
+    const claimed = db.prepare('UPDATE users SET totp_last_step = ? WHERE id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)').run(step, u.id, step).changes;
+    if (!claimed) return null;
     return 'totp';
   }
   return null;
@@ -88,14 +90,15 @@ r.post('/setup', loginLimiter, async (req, res) => {
 r.post('/login', loginLimiter, async (req, res) => {
   const { username, password, totp, recoveryCode } = req.body || {};
   const name = String(username || '').slice(0, 64);
-  throttleOrThrow(req, res, 'login', name);
-  const u = db.prepare('SELECT * FROM users WHERE username = ?').get(name);
-  const ok = await verifyPassword(password, u?.password_hash);
+  const attempt = beginAttempt(req, res, 'login', name);
+  const pre = db.prepare('SELECT password_hash FROM users WHERE username = ?').get(name);
+  const ok = await verifyPassword(password, pre?.password_hash);
+  const u = db.prepare('SELECT * FROM users WHERE username = ?').get(name); // re-read after the await
   if (!u || !ok || u.disabled) {
     audit(req, 'login_failed', name);
-    failAndThrow(req, res, 'login', name, 401, 'Incorrect username or password');
+    attempt.fail(401, 'Incorrect username or password');
   }
-  recordSuccess(req, 'login', name);
+  attempt.ok();
   if (!mfaEnabled(u)) return loginUser(req, res, u, 'password');
   if (totp || recoveryCode) {
     throttleOrThrow(req, res, 'mfa', u.username);
@@ -132,22 +135,24 @@ r.post('/login/mfa', loginLimiter, async (req, res) => {
 
 // Passkey sign-in: without a ticket it's passwordless (any passkey for this site; it must verify
 // the person with a fingerprint, face or device PIN); with a ticket it's the second step.
-r.post('/passkey/options', loginLimiter, async (req, res) => {
+// Options are cheap to ask for but each holds a challenge for 5 minutes: count every request.
+const optionsLimiter = ipLimiter({ limit: 60, message: { error: 'Too many passkey requests. Try again in a few minutes.' } });
+r.post('/passkey/options', optionsLimiter, async (req, res) => {
   const ticket = req.body?.ticket ? getTicket(req.body.ticket) : null;
   if (req.body?.ticket && !ticket) throw httpError(401, 'Your sign-in expired. Enter your password again.', { restart: true });
   throttleOrThrow(req, res, 'passkey', req.ip);
   res.json({ options: await authenticationOptions(req, ticket) });
 });
 r.post('/passkey/verify', loginLimiter, async (req, res) => {
-  throttleOrThrow(req, res, 'passkey', req.ip);
+  const attempt = beginAttempt(req, res, 'passkey', req.ip);
   let result;
   try {
     result = await verifyAuthentication(req, req.body?.response);
   } catch (e) {
     auditFor(req, e.userId, 'login_failed_passkey', e.detail || e.message);
-    failAndThrow(req, res, 'passkey', req.ip, e.status || 401, e.message);
+    attempt.fail(e.status || 401, e.message);
   }
-  recordSuccess(req, 'passkey', req.ip);
+  attempt.ok();
   const { user: u, passkey, ticketKey } = result;
   if (ticketKey) consumeTicket({ key: ticketKey });
   auditFor(req, u.id, 'passkey_used', passkey.name);
@@ -176,13 +181,14 @@ r.patch('/me', (req, res) => {
 r.post('/me/password', loginLimiter, async (req, res) => {
   const { current, next } = req.body || {};
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-  throttleOrThrow(req, res, 'login', u.username);
-  if (!(await verifyPassword(current, u.password_hash))) failAndThrow(req, res, 'login', u.username, 400, 'Current password is incorrect');
-  recordSuccess(req, 'login', u.username);
+  const attempt = beginAttempt(req, res, 'login', u.username);
+  if (!(await verifyPassword(current, u.password_hash))) attempt.fail(400, 'Current password is incorrect');
+  attempt.ok();
   const err = validatePassword(next);
   if (err) throw httpError(400, err);
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await hashPassword(next), u.id);
   db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(u.id, req.sessionId);
+  bumpDeviceEpoch(u.id);
   audit(req, 'password_changed');
   res.json({ ok: true });
 });
@@ -250,10 +256,11 @@ r.post('/me/totp/enable', (req, res) => {
 });
 
 r.post('/me/totp/disable', loginLimiter, async (req, res) => {
+  await requireRecentAuth(req, res); // with two-step on: password + code, or a passkey
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-  throttleOrThrow(req, res, 'login', u.username);
-  if (!(await verifyPassword(req.body?.password, u.password_hash))) failAndThrow(req, res, 'login', u.username, 400, 'Password is incorrect');
-  recordSuccess(req, 'login', u.username);
+  const attempt = beginAttempt(req, res, 'login', u.username);
+  if (!(await verifyPassword(req.body?.password, u.password_hash))) attempt.fail(400, 'Password is incorrect');
+  attempt.ok();
   db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = NULL, totp_pending = NULL, totp_last_step = NULL WHERE id = ?').run(u.id);
   dropRecoveryIfNoFactors(u.id);
   audit(req, 'totp_disabled');
@@ -285,6 +292,24 @@ r.post('/me/passkeys', async (req, res) => {
   audit(req, 'passkey_added', pk.name);
   res.status(201).json({ passkey: passkeyJson(pk), recoveryCodes, user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) });
 });
+// Confirm it's you with a passkey (instead of password + code) before a sensitive change.
+r.post('/me/reauth/passkey/options', optionsLimiter, async (req, res) => {
+  if (!db.prepare('SELECT 1 FROM passkeys WHERE user_id = ?').get(req.user.id)) throw httpError(400, 'You have no passkeys');
+  res.json({ options: await authenticationOptions(req, { userId: req.user.id, key: null }, 'reauth') });
+});
+r.post('/me/reauth/passkey', async (req, res) => {
+  const attempt = beginAttempt(req, res, 'passkey', req.ip);
+  let result;
+  try { result = await verifyAuthentication(req, req.body?.response, 'reauth'); } catch (e) {
+    audit(req, 'reauth_failed', 'passkey');
+    attempt.fail(e.status || 401, e.message);
+  }
+  attempt.ok();
+  if (result.user.id !== req.user.id) throw httpError(401, 'That passkey belongs to another account');
+  markReauth(req);
+  res.json({ ok: true });
+});
+
 r.patch('/me/passkeys/:id', (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 60);
   if (!name) throw httpError(400, 'Name is required');

@@ -158,16 +158,21 @@ ok(r.status === 200 && r.data.user, 'one-shot password + recovery code');
 
 // ---- Recent-auth ("sudo") for sensitive changes ----
 const db = new Database(path.join(env.DATA_DIR, 'webphoto.db'));
-db.prepare('UPDATE sessions SET created_at = created_at - 3600000').run();
+db.prepare('UPDATE sessions SET created_at = created_at - 3600000, reauth_at = NULL').run();
 r = await alice('POST', '/api/auth/me/app-passwords', { name: 'phone' });
 ok(r.status === 403 && r.data.needPassword, 'old session needs password to create app password');
 r = await alice('POST', '/api/auth/me/app-passwords', { name: 'phone', password: 'wrong-password' });
 ok(r.status === 403 && r.data.needPassword, 'wrong password refused');
 r = await alice('POST', '/api/auth/me/app-passwords', { name: 'phone', password: USER_PW });
-ok(r.status === 201 && r.data.password, 'app password created after confirming password');
+ok(r.status === 403 && r.data.needCode, 'with two-step on, the password alone is not enough');
+r = await alice('POST', '/api/auth/me/app-passwords', { name: 'phone', password: USER_PW, code: '000000' });
+ok(r.status === 403, 'password + wrong code refused');
+r = await alice('POST', '/api/auth/me/app-passwords', { name: 'phone', password: USER_PW, code: codes[2] });
+ok(r.status === 201 && r.data.password, 'app password created after password + recovery code');
 const appPw = r.data.password;
 r = await alice('POST', '/api/auth/me/recovery-codes');
-ok(r.status === 200 && r.data.recoveryCodes.length === 10, 'regenerate recovery codes (sudo still fresh)');
+ok(r.status === 200 && r.data.recoveryCodes.length === 10, 'regenerate recovery codes (confirmation still fresh)');
+ok((await client()('POST', '/api/auth/login', { username: 'alice', password: USER_PW, recoveryCode: codes[5] })).status === 401, 'old recovery codes stop working after regenerating');
 r = await alice('POST', '/api/keys', { name: 'k', scope: 'full' });
 ok(r.status === 201, 'create full API key');
 const key = r.data.key;
@@ -273,9 +278,22 @@ anon.jar.set(shareCookie[0], shareCookie[1].replace(/^\d+/, String(Date.now() + 
 ok((await anon('GET', `/api/public/albums/${token}`)).status === 401, 'tampered share cookie refused');
 anon.jar.set(shareCookie[0], shareCookie[1]);
 
+// ---- Parallel guesses can't outrun the backoff ----
+{
+  const par = client();
+  const statuses = await Promise.all(Array.from({ length: 20 }, (_, i) => par('POST', '/api/auth/login', { username: 'carol-none', password: 'guess' + i })));
+  const tried = statuses.filter((x) => x.status === 401).length;
+  ok(tried <= 5, `20 parallel guesses: only ${tried} checked, the rest 429`);
+  await admin('DELETE', '/api/admin/security/throttle');
+}
+
 // ---- Require-2FA policy ----
 const bob = client();
 await admin('POST', '/api/admin/users', { username: 'bob', password: USER_PW });
+await bob('POST', '/api/auth/login', { username: 'bob', password: USER_PW });
+const bobApp = (await bob('POST', '/api/auth/me/app-passwords', { name: 'phone' })).data.password;
+const bobApiKey = (await bob('POST', '/api/keys', { name: 'script' })).data.key;
+ok(bobApp && bobApiKey, 'bob has an app password and an API key before the policy');
 r = await admin('PUT', '/api/admin/security', { require2fa: true });
 ok(r.status === 400, 'admin without 2FA cannot require it');
 // give admin TOTP
@@ -285,14 +303,18 @@ ok(r.status === 200, 'admin TOTP on');
 r = await admin('PUT', '/api/admin/security', { require2fa: true });
 ok(r.status === 200 && r.data.require2fa, 'require 2FA turned on');
 r = await bob('POST', '/api/auth/login', { username: 'bob', password: USER_PW });
-ok(r.status === 200 && r.data.user.mfaSetupRequired, 'bob signs in, flagged mfaSetupRequired');
+ok(r.status === 200 && r.data.user?.mfaSetupRequired, `bob signs in, flagged mfaSetupRequired (${r.status} ${JSON.stringify(r.data).slice(0, 120)})`);
 r = await bob('GET', '/api/photos');
 ok(r.status === 403 && r.data.needMfaSetup, 'bob blocked from library until 2FA set up');
 ok((await bob('GET', '/api/auth/me')).status === 200, 'bob can reach /api/auth/me');
+ok((await bob('POST', '/api/auth/me/app-passwords', { name: 'x' })).status === 403, 'un-enrolled bob cannot create app passwords');
+ok((await fetch(`${BASE}/api/photos`, { headers: { Authorization: `Bearer ${bobApiKey}` } })).status === 403, "bob's API key refused until 2FA is set up");
+ok((await dav('bob', bobApp)).status === 401, "bob's WebDAV app password refused until 2FA is set up");
 const bs = (await bob('POST', '/api/auth/me/totp/setup')).data.secret;
 r = await bob('POST', '/api/auth/me/totp/enable', { code: totp(bs) });
 ok(r.status === 200 && !r.data.user.mfaSetupRequired, 'bob sets up TOTP');
 ok((await bob('GET', '/api/photos')).status === 200, 'bob reaches library after setup');
+ok((await fetch(`${BASE}/api/photos`, { headers: { Authorization: `Bearer ${bobApiKey}` } })).status === 200, "bob's API key works again");
 // Admin reset of bob's 2FA
 const bobId = (await admin('GET', '/api/admin/users')).data.users.find((u) => u.username === 'bob').id;
 r = await admin('PATCH', `/api/admin/users/${bobId}`, { resetMfa: true });
@@ -356,9 +378,15 @@ ok((await p3('POST', '/api/auth/passkey/verify', { response: bobAssert, ticket: 
 r = await client()('POST', '/api/auth/passkey/options', {}, LH);
 ok((await client()('POST', '/api/auth/passkey/verify', { response: authn.get(r.data.options, ORIGIN, { rpId: 'evil.example' }) }, LH)).status === 401, 'assertion for another RP ID refused');
 // Remove passkey (needs sudo when session is old)
-db.prepare('UPDATE sessions SET created_at = created_at - 3600000').run();
+db.prepare('UPDATE sessions SET created_at = created_at - 3600000, reauth_at = NULL').run();
 ok((await alice('DELETE', `/api/auth/me/passkeys/${pkId}`)).data.needPassword === true, 'removing a passkey needs the password on an old session');
-r = await alice('DELETE', `/api/auth/me/passkeys/${pkId}`, { password: USER_PW });
+ok((await alice('DELETE', `/api/auth/me/passkeys/${pkId}`, { password: USER_PW })).status === 403, 'password alone not enough with two-step on');
+r = await alice('POST', '/api/auth/me/reauth/passkey/options', {}, LH);
+ok(r.status === 200 && r.data.options.userVerification === 'required', 'passkey confirmation options (UV required)');
+ok((await alice('POST', '/api/auth/me/reauth/passkey', { response: authn.get(r.data.options, ORIGIN, { uv: false }) }, LH)).status === 401, 'passkey confirmation without UV refused');
+r = await alice('POST', '/api/auth/me/reauth/passkey/options', {}, LH);
+ok((await alice('POST', '/api/auth/me/reauth/passkey', { response: authn.get(r.data.options, ORIGIN) }, LH)).status === 200, 'confirmed with a passkey');
+r = await alice('DELETE', `/api/auth/me/passkeys/${pkId}`);
 ok(r.status === 200 && r.data.user.passkeys === 0, 'passkey removed');
 r = await client()('POST', '/api/auth/passkey/options', {}, LH);
 ok((await client()('POST', '/api/auth/passkey/verify', { response: authn.get(r.data.options, ORIGIN) }, LH)).status === 401, 'removed passkey no longer signs in');

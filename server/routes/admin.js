@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { config } from '../config.js';
 import { db, now, audit, httpError, setSetting, getSetting } from '../db.js';
-import { throttleEntries, clearThrottle, resetIpLimits } from '../throttle.js';
+import { throttleEntries, clearThrottle, resetIpLimits, bumpDeviceEpoch } from '../throttle.js';
 import { clearSecondFactors } from '../mfa.js';
 import { sidecarStats, sidecarModeChanged } from '../xmp.js';
 import { noApiKeys, requireAdmin, hashPassword, validatePassword, validateUsername, publicUser, mfaEnabled } from '../auth.js';
@@ -141,6 +141,7 @@ r.patch('/users/:id', async (req, res) => {
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM app_passwords WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM api_keys WHERE user_id = ?').run(u.id);
+    bumpDeviceEpoch(u.id);
   }
   // Reset two-step sign-in: removes the authenticator app, passkeys and recovery codes, and signs
   // the account out everywhere, for someone who lost their phone. (Under a require-2FA policy they
@@ -148,6 +149,7 @@ r.patch('/users/:id', async (req, res) => {
   if (b.resetTotp || b.resetMfa) {
     clearSecondFactors(u.id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
+    bumpDeviceEpoch(u.id);
   }
   audit(req, 'user_updated', `${u.username}: ${Object.keys(b).join(', ')}`);
   res.json({ user: userRow(db.prepare('SELECT * FROM users WHERE id = ?').get(u.id)) });

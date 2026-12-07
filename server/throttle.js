@@ -46,7 +46,11 @@ const FORGET_AFTER = 24 * 60 * MIN;
 
 // ---- Device cookies ---------------------------------------------------------
 export const DEVICE_COOKIE = 'wp_dev';
-const sign = (v) => crypto.createHmac('sha256', config.secret).update(`device:${v}`).digest('base64url');
+// The signature covers the account's device epoch, which a password change or an admin reset bumps,
+// so old device cookies stop counting as trusted.
+const epochOf = (account) => db.prepare('SELECT device_epoch FROM users WHERE username = ?').get(String(account))?.device_epoch || 0;
+const sign = (v, account) => crypto.createHmac('sha256', config.secret).update(`device:${v}:${epochOf(account)}`).digest('base64url');
+export const bumpDeviceEpoch = (userId) => db.prepare('UPDATE users SET device_epoch = device_epoch + 1 WHERE id = ?').run(userId);
 
 /** The browser's device id if it carries a valid device cookie for this account, else null. */
 export function trustedDevice(req, account) {
@@ -54,7 +58,7 @@ export function trustedDevice(req, account) {
   if (!raw || account == null) return null;
   for (const entry of String(raw).split('~').slice(0, 10)) {
     const [acct, id, sig] = entry.split('.');
-    if (acct === hashAccount(account) && id && sig && safeEq(sig, sign(`${acct}.${id}`))) return id;
+    if (acct === hashAccount(account) && id && sig && safeEq(sig, sign(`${acct}.${id}`, account))) return id;
   }
   return null;
 }
@@ -64,8 +68,8 @@ export function rememberDevice(req, res, account) {
   const acct = hashAccount(account);
   const id = crypto.randomBytes(12).toString('base64url');
   const others = String(req.cookies?.[DEVICE_COOKIE] || '').split('~').filter((e) => e && !e.startsWith(`${acct}.`)).slice(-9);
-  res.cookie(DEVICE_COOKIE, [...others, `${acct}.${id}.${sign(`${acct}.${id}`)}`].join('~'), {
-    httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, maxAge: 400 * 86400000, path: '/api/auth',
+  res.cookie(DEVICE_COOKIE, [...others, `${acct}.${id}.${sign(`${acct}.${id}`, account)}`].join('~'), {
+    httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, maxAge: 400 * 86400000, path: '/api',
   });
 }
 const hashAccount = (a) => crypto.createHmac('sha256', config.secret).update(`acct:${String(a).toLowerCase()}`).digest('base64url').slice(0, 16);
@@ -106,7 +110,7 @@ export function checkThrottle(req, scope, account) {
 }
 
 /** Record a failed attempt; returns the new block (as checkThrottle) if this failure started one. */
-export function recordFailure(req, scope, account) {
+export function recordFailure(req, scope, account, { silent = false } = {}) {
   const s = SCOPES[scope];
   const acct = norm(account);
   const src = sourceOf(req, scope, account);
@@ -126,7 +130,7 @@ export function recordFailure(req, scope, account) {
     const all = bump(ACCOUNT_SOURCE, s.accountFree, s.accountMax || s.max);
     if (all.until > now() && (!blocked || all.until > blocked.until)) blocked = { ...all, account: true };
   }
-  if (blocked) {
+  if (blocked && !silent) {
     const secs = Math.ceil((blocked.until - now()) / 1000);
     audit(req, 'auth_blocked', `${s.label} · ${acct || '—'} · ${blocked.account ? 'whole account (untrusted devices)' : src} · ${blocked.fails} failures · ${fmtWait(secs)}`);
     return { retryAfter: secs, message: `Too many failed attempts. Try again in ${fmtWait(secs)}.` };
@@ -137,6 +141,37 @@ export function recordFailure(req, scope, account) {
 /** A correct secret: forget this source's failures (the account-wide counter decays on its own). */
 export function recordSuccess(req, scope, account) {
   db.prepare('DELETE FROM auth_throttle WHERE scope = ? AND account = ? AND source = ?').run(scope, norm(account), sourceOf(req, scope, account));
+}
+
+/**
+ * For secrets checked with an async compare (bcrypt): counts the attempt as failed *before*
+ * the compare, so parallel requests can't all slip through the check while the first is
+ * still running. Call .ok() on a match (undoes it) or .fail(...) to throw.
+ */
+export function beginAttempt(req, res, scope, account) {
+  throttleOrThrow(req, res, scope, account);
+  const s = SCOPES[scope];
+  const acct = norm(account);
+  const src = sourceOf(req, scope, account);
+  recordFailure(req, scope, account, { silent: true });
+  return {
+    ok() {
+      db.prepare('DELETE FROM auth_throttle WHERE scope = ? AND account = ? AND source = ?').run(scope, acct, src);
+      if (s.accountFree && !src.startsWith('device:')) {
+        db.prepare(`UPDATE auth_throttle SET fails = MAX(0, fails - 1), locked_until = CASE WHEN fails - 1 < ? THEN 0 ELSE locked_until END
+          WHERE scope = ? AND account = ? AND source = ?`).run(s.accountFree, scope, acct, ACCOUNT_SOURCE);
+      }
+    },
+    fail(status, message, extra) {
+      const b = checkThrottle(req, scope, account);
+      if (b) {
+        audit(req, 'auth_blocked', `${s.label} · ${acct || '—'} · ${src} · ${fmtWait(b.retryAfter)}`);
+        res.set('Retry-After', String(b.retryAfter));
+        throw Object.assign(new Error(b.message), { status: 429, extra: { ...extra, retryAfter: b.retryAfter } });
+      }
+      throw Object.assign(new Error(message), { status, extra });
+    },
+  };
 }
 
 /** Express helper: throw 429 with Retry-After when blocked. */

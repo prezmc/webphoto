@@ -195,19 +195,22 @@ once if your phone and passkeys are out of reach. They're stored hashed, and
 **Get new codes** replaces them. Signing in with a password then asks for a code,
 a passkey or a recovery code.
 
-Adding or removing sign-in methods, app passwords or API keys asks for your
-password again unless you signed in within the last 15 minutes. That way a stolen
-session cookie can't quietly add its own way back in.
+Adding or removing sign-in methods, app passwords or API keys asks you to confirm
+it's you, unless you signed in or confirmed within the last 15 minutes. With
+two-step verification on, you confirm with your password plus a code, or with a
+passkey. That way a stolen session cookie, even with the password, can't quietly
+add its own way back in.
 
 Administrators can:
 
 * **Require two-step verification for everyone** (Admin → Security). People without
   it are asked to set it up at their next sign-in and can't reach anything else
-  until they have. API keys and WebDAV app passwords keep working. You need two-step
-  sign-in on your own account before you can turn this on.
+  until they have. Until then their API keys and WebDAV app passwords are refused
+  too, so phone backup pauses until they set it up. You need two-step sign-in on
+  your own account before you can turn this on.
 * **Reset two-step verification** for a user who lost their phone (Admin → Users).
-  This removes their authenticator app, passkeys and recovery codes, and signs them
-  out everywhere.
+  This removes their authenticator app, passkeys and recovery codes, signs them
+  out everywhere, and stops their browsers counting as known devices.
 * **Reset a user's password.** This also revokes the user's sessions, app passwords
   and API keys.
 
@@ -253,7 +256,17 @@ source's counter.
 To stop an attacker from locking the real user out, a browser that has signed in
 to the account before carries a signed device cookie. That browser has its own
 counter, and is exempt from the account-wide limit, which only counts failures
-from unknown browsers and IPs. Per-IP rate limits stay in place as a backstop.
+from unknown browsers and IPs. A password change or an admin reset revokes these
+device cookies. Each attempt is counted before the (slow) password check runs,
+so firing many guesses in parallel doesn't get round the backoff. Per-IP rate
+limits stay in place as a backstop.
+
+Two limits to know about:
+
+* Many failures from anywhere can block a password-protected share link for
+  every visitor, for up to an hour.
+* Someone signing in from a new device while the account is under attack may
+  have to wait, or use a browser they've signed in with before.
 
 **Admin → Security** shows current blocks and recent failed attempts, and lets
 you lift a block. Failures and blocks are also recorded in the audit log.
