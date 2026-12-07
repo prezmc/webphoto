@@ -1,0 +1,28 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "webphoto/gallery",
+	"title": "WebPhoto Gallery",
+	"category": "media",
+	"icon": "format-gallery",
+	"description": "Show a public or link-shared WebPhoto album as a photo grid with a lightbox.",
+	"keywords": [ "photos", "album", "gallery", "webphoto" ],
+	"textdomain": "webphoto-gallery",
+	"attributes": {
+		"gallery": { "type": "string", "default": "" },
+		"columns": { "type": "number", "default": 4 },
+		"layout": { "type": "string", "enum": [ "grid", "masonry" ], "default": "grid" },
+		"limit": { "type": "number", "default": 0 },
+		"showTitle": { "type": "boolean", "default": true },
+		"showDescription": { "type": "boolean", "default": true },
+		"showCaptions": { "type": "boolean", "default": true },
+		"link": { "type": "string", "enum": [ "lightbox", "webphoto", "none" ], "default": "lightbox" }
+	},
+	"supports": {
+		"html": false,
+		"align": [ "wide", "full" ],
+		"spacing": { "margin": true }
+	},
+	"editorScript": "file:./index.js",
+	"style": "webphoto-gallery"
+}

@@ -38,6 +38,10 @@ function isUnlocked(req, a) {
 function requireUnlocked(req, a) {
   if (!isUnlocked(req, a)) throw httpError(401, 'Password required', { needPassword: true });
 }
+/** Albums without a password may be shown on other sites (e.g. the WordPress plugin); Helmet's default is same-origin. */
+function allowEmbed(res, a) {
+  if (!a.share_password_hash) res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+}
 function sharedPhoto(a, id) {
   const p = db.prepare(`SELECT p.* FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
     WHERE ap.album_id = ? AND p.id = ? AND p.deleted_at IS NULL AND p.locked = 0`).get(a.id, String(id));
@@ -124,12 +128,14 @@ r.get('/albums/:token/photos/:id/img/:variant', async (req, res) => {
   requireUnlocked(req, a);
   if (req.params.variant === 'base') throw httpError(404, 'Not found');
   const p = sharedPhoto(a, req.params.id);
+  allowEmbed(res, a);
   await sendDerivative(req, res, p, req.params.variant, a.share_password_hash ? 'private, max-age=3600' : 'public, max-age=3600');
 });
 
 r.get('/albums/:token/photos/:id/video', async (req, res) => {
   const a = loadShare(req.params.token);
   requireUnlocked(req, a);
+  allowEmbed(res, a);
   await sendVideo(req, res, sharedPhoto(a, req.params.id), { compat: req.query.compat === '1' });
 });
 

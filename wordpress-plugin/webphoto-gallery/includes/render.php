@@ -1,0 +1,261 @@
+<?php
+/**
+ * HTML for the [webphoto] / [webphoto_galleries] shortcodes and the WebPhoto Gallery block.
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+function webphoto_gallery_bool( $value, $default = true ) {
+	if ( is_bool( $value ) ) {
+		return $value;
+	}
+	$value = strtolower( trim( (string) $value ) );
+	if ( '' === $value ) {
+		return $default;
+	}
+	return ! in_array( $value, array( '0', 'no', 'false', 'off', 'hide' ), true );
+}
+
+/** A problem only editors should see; visitors get nothing (or the fallback HTML). */
+function webphoto_gallery_notice( $message, $fallback = '' ) {
+	if ( current_user_can( 'edit_posts' ) ) {
+		return '<div class="webphoto-notice" role="note"><strong>' . esc_html__( 'WebPhoto Gallery:', 'webphoto-gallery' ) . '</strong> ' . esc_html( $message ) . '</div>' . $fallback;
+	}
+	return $fallback;
+}
+
+function webphoto_gallery_format_date( $ms ) {
+	if ( ! is_numeric( $ms ) ) {
+		return '';
+	}
+	return wp_date( get_option( 'date_format' ), (int) floor( $ms / 1000 ) );
+}
+
+function webphoto_gallery_shortcode( $atts ) {
+	$atts = shortcode_atts(
+		array(
+			'gallery'     => '',
+			'columns'     => 4,
+			'layout'      => 'grid',
+			'limit'       => 0,
+			'title'       => 'yes',
+			'description' => 'yes',
+			'captions'    => 'yes',
+			'link'        => 'lightbox',
+		),
+		$atts,
+		'webphoto'
+	);
+	return webphoto_gallery_render_album( $atts );
+}
+
+function webphoto_gallery_block_render( $attributes ) {
+	$a    = is_array( $attributes ) ? $attributes : array();
+	$atts = array(
+		'gallery'     => isset( $a['gallery'] ) ? $a['gallery'] : '',
+		'columns'     => isset( $a['columns'] ) ? $a['columns'] : 4,
+		'layout'      => isset( $a['layout'] ) ? $a['layout'] : 'grid',
+		'limit'       => isset( $a['limit'] ) ? $a['limit'] : 0,
+		'title'       => isset( $a['showTitle'] ) ? $a['showTitle'] : true,
+		'description' => isset( $a['showDescription'] ) ? $a['showDescription'] : true,
+		'captions'    => isset( $a['showCaptions'] ) ? $a['showCaptions'] : true,
+		'link'        => isset( $a['link'] ) ? $a['link'] : 'lightbox',
+	);
+	if ( '' === trim( (string) $atts['gallery'] ) ) {
+		return webphoto_gallery_notice( __( 'Choose a gallery in the block settings.', 'webphoto-gallery' ) );
+	}
+	$html = webphoto_gallery_render_album( $atts );
+	if ( function_exists( 'get_block_wrapper_attributes' ) && '' !== $html ) {
+		return '<div ' . get_block_wrapper_attributes() . '>' . $html . '</div>';
+	}
+	return $html;
+}
+
+function webphoto_gallery_render_album( $atts ) {
+	if ( '' === webphoto_gallery_public_url() ) {
+		return webphoto_gallery_notice( __( 'Set the WebPhoto server address in Settings → WebPhoto Gallery.', 'webphoto-gallery' ) );
+	}
+
+	$columns = max( 1, min( 8, (int) $atts['columns'] ) );
+	$layout  = in_array( $atts['layout'], array( 'grid', 'masonry' ), true ) ? $atts['layout'] : 'grid';
+	$limit   = max( 0, (int) $atts['limit'] );
+	$link    = in_array( $atts['link'], array( 'lightbox', 'webphoto', 'none' ), true ) ? $atts['link'] : 'lightbox';
+
+	$data = webphoto_gallery_load_album( $atts['gallery'] );
+
+	if ( $data['needPassword'] ) {
+		$url   = webphoto_gallery_album_page_url( $data['token'] );
+		$title = '' !== $data['title'] ? $data['title'] : __( 'Photo album', 'webphoto-gallery' );
+		$card  = '<div class="webphoto-locked"><span class="webphoto-locked__title">' . esc_html( $title ) . '</span> '
+			. '<a href="' . esc_url( $url ) . '" target="_blank" rel="noopener">' . esc_html__( 'This album is password protected. Open it on WebPhoto', 'webphoto-gallery' ) . '</a></div>';
+		return webphoto_gallery_notice( __( 'This album has a password, so its photos can\'t be shown here. Visitors see a link instead.', 'webphoto-gallery' ), $card );
+	}
+	if ( $data['error'] ) {
+		return webphoto_gallery_notice( $data['error'] );
+	}
+
+	$album  = $data['album'];
+	$token  = $data['token'];
+	$photos = $data['photos'];
+	$total  = count( $photos );
+	if ( $limit > 0 ) {
+		$photos = array_slice( $photos, 0, $limit );
+	}
+	$meta        = isset( $album['shareMeta'] ) && is_array( $album['shareMeta'] ) ? $album['shareMeta'] : array();
+	$page_url    = webphoto_gallery_album_page_url( $token, isset( $album['slug'] ) ? $album['slug'] : null );
+	$can_dl      = ! empty( $album['allowDownload'] );
+	$show_dates  = ! empty( $meta['date'] );
+	$show_caps   = ! empty( $meta['caption'] ) && webphoto_gallery_bool( $atts['captions'] );
+	$show_names  = ! empty( $meta['filename'] );
+
+	wp_enqueue_style( 'webphoto-gallery' );
+	if ( 'lightbox' === $link ) {
+		wp_enqueue_script( 'webphoto-gallery' );
+	}
+
+	$html = '<div class="webphoto-gallery webphoto-gallery--' . esc_attr( $layout ) . '" style="--webphoto-columns:' . (int) $columns . '" data-webphoto-lightbox="' . ( 'lightbox' === $link ? '1' : '0' ) . '">';
+
+	$head = '';
+	if ( webphoto_gallery_bool( $atts['title'] ) && ! empty( $album['title'] ) ) {
+		$head .= '<h3 class="webphoto-gallery__title"><a href="' . esc_url( $page_url ) . '" target="_blank" rel="noopener">' . esc_html( $album['title'] ) . '</a></h3>';
+	}
+	$range = '';
+	if ( ! empty( $album['firstAt'] ) && ! empty( $album['lastAt'] ) ) {
+		$first = webphoto_gallery_format_date( $album['firstAt'] );
+		$last  = webphoto_gallery_format_date( $album['lastAt'] );
+		$range = $first === $last ? $first : $first . ' – ' . $last;
+	}
+	if ( '' !== $head || '' !== $range ) {
+		$head .= '<p class="webphoto-gallery__meta">';
+		if ( '' !== $range ) {
+			$head .= '<span>' . esc_html( $range ) . '</span> · ';
+		}
+		/* translators: %s: number of photos and videos */
+		$head .= '<span>' . esc_html( sprintf( _n( '%s item', '%s items', $total, 'webphoto-gallery' ), number_format_i18n( $total ) ) ) . '</span></p>';
+	}
+	if ( webphoto_gallery_bool( $atts['description'] ) && ! empty( $album['description'] ) ) {
+		$head .= '<div class="webphoto-gallery__description">' . wpautop( esc_html( $album['description'] ) ) . '</div>';
+	}
+	if ( '' !== $head ) {
+		$html .= '<div class="webphoto-gallery__head">' . $head . '</div>';
+	}
+
+	$html .= '<ul class="webphoto-gallery__grid">';
+	foreach ( $photos as $p ) {
+		if ( ! isset( $p['id'] ) ) {
+			continue;
+		}
+		$is_video = isset( $p['type'] ) && 'video' === $p['type'];
+		$caption  = $show_caps && ! empty( $p['description'] ) ? (string) $p['description'] : '';
+		$date     = $show_dates && ! empty( $p['takenAt'] ) ? webphoto_gallery_format_date( $p['takenAt'] ) : '';
+		$name     = $show_names && ! empty( $p['filename'] ) ? (string) $p['filename'] : '';
+		$alt      = '' !== $caption ? $caption : ( '' !== $name ? $name : ( $album['title'] ?? '' ) );
+		$w        = isset( $p['width'] ) ? (int) $p['width'] : 0;
+		$h        = isset( $p['height'] ) ? (int) $p['height'] : 0;
+
+		$img = '<img src="' . esc_url( webphoto_gallery_photo_url( $token, $p, 'thumb' ) ) . '" alt="' . esc_attr( $alt ) . '" loading="lazy" decoding="async"';
+		if ( $w > 0 && $h > 0 ) {
+			$img .= ' width="' . $w . '" height="' . $h . '"';
+		}
+		$img .= '>';
+		if ( $is_video ) {
+			$img .= '<span class="webphoto-gallery__play" aria-hidden="true"></span>';
+		}
+
+		$item = '<li class="webphoto-gallery__item">';
+		if ( 'none' === $link ) {
+			$item .= $img;
+		} else {
+			if ( 'webphoto' === $link ) {
+				$href  = $page_url;
+				$attrs = ' target="_blank" rel="noopener"';
+			} else {
+				$href  = webphoto_gallery_photo_url( $token, $p, $is_video ? 'video' : 'preview' );
+				$attrs = ' data-type="' . ( $is_video ? 'video' : 'photo' ) . '"';
+				if ( '' !== $caption ) {
+					$attrs .= ' data-caption="' . esc_attr( $caption ) . '"';
+				}
+				if ( '' !== $date ) {
+					$attrs .= ' data-date="' . esc_attr( $date ) . '"';
+				}
+				if ( '' !== $name ) {
+					$attrs .= ' data-filename="' . esc_attr( $name ) . '"';
+				}
+				if ( $can_dl ) {
+					$attrs .= ' data-download="' . esc_url( webphoto_gallery_photo_url( $token, $p, 'original' ) ) . '"';
+				}
+				if ( $is_video ) {
+					$attrs .= ' data-poster="' . esc_url( webphoto_gallery_photo_url( $token, $p, 'preview' ) ) . '"';
+				}
+			}
+			$item .= '<a class="webphoto-gallery__link" href="' . esc_url( $href ) . '"' . $attrs . '>' . $img . '</a>';
+		}
+		if ( '' !== $caption ) {
+			$item .= '<span class="webphoto-gallery__caption">' . esc_html( $caption ) . '</span>';
+		}
+		$item .= '</li>';
+		$html .= $item;
+	}
+	$html .= '</ul>';
+
+	if ( $limit > 0 && $total > $limit ) {
+		$html .= '<p class="webphoto-gallery__more"><a href="' . esc_url( $page_url ) . '" target="_blank" rel="noopener">'
+			/* translators: %s: number of photos and videos */
+			. esc_html( sprintf( _n( 'See all %s item on WebPhoto', 'See all %s items on WebPhoto', $total, 'webphoto-gallery' ), number_format_i18n( $total ) ) ) . '</a></p>';
+	}
+	$html .= '</div>';
+	return $html;
+}
+
+/** [webphoto_galleries] — the server's public galleries as cards that link to WebPhoto. */
+function webphoto_gallery_list_shortcode( $atts ) {
+	$atts = shortcode_atts(
+		array(
+			'columns' => 3,
+			'limit'   => 0,
+		),
+		$atts,
+		'webphoto_galleries'
+	);
+	if ( '' === webphoto_gallery_public_url() ) {
+		return webphoto_gallery_notice( __( 'Set the WebPhoto server address in Settings → WebPhoto Gallery.', 'webphoto-gallery' ) );
+	}
+	$res = webphoto_gallery_get( '/explore' );
+	if ( $res['error'] ) {
+		return webphoto_gallery_notice( $res['error'] );
+	}
+	$albums = isset( $res['body']['albums'] ) && is_array( $res['body']['albums'] ) ? $res['body']['albums'] : array();
+	// Password-protected galleries have no viewable cover and can't be shown here.
+	$albums = array_values( array_filter( $albums, function ( $a ) {
+		return empty( $a['locked'] ) && ! empty( $a['token'] ) && preg_match( '~^[A-Za-z0-9_-]+$~', (string) $a['token'] );
+	} ) );
+	$limit = max( 0, (int) $atts['limit'] );
+	if ( $limit > 0 ) {
+		$albums = array_slice( $albums, 0, $limit );
+	}
+	if ( ! $albums ) {
+		return webphoto_gallery_notice( __( 'There are no public galleries on this WebPhoto server yet.', 'webphoto-gallery' ) );
+	}
+
+	wp_enqueue_style( 'webphoto-gallery' );
+	$columns = max( 1, min( 6, (int) $atts['columns'] ) );
+	$html    = '<ul class="webphoto-albums" style="--webphoto-columns:' . (int) $columns . '">';
+	foreach ( $albums as $a ) {
+		$url   = webphoto_gallery_album_page_url( $a['token'], isset( $a['slug'] ) ? $a['slug'] : null );
+		$html .= '<li class="webphoto-albums__item"><a href="' . esc_url( $url ) . '" target="_blank" rel="noopener">';
+		if ( ! empty( $a['cover']['id'] ) ) {
+			$html .= '<img src="' . esc_url( webphoto_gallery_photo_url( $a['token'], $a['cover'], 'thumb' ) ) . '" alt="" loading="lazy" decoding="async">';
+		} else {
+			$html .= '<span class="webphoto-albums__blank" aria-hidden="true"></span>';
+		}
+		$html .= '<span class="webphoto-albums__title">' . esc_html( isset( $a['title'] ) ? $a['title'] : '' ) . '</span>';
+		$count = isset( $a['count'] ) ? (int) $a['count'] : 0;
+		/* translators: %s: number of photos and videos */
+		$html .= '<span class="webphoto-albums__count">' . esc_html( sprintf( _n( '%s item', '%s items', $count, 'webphoto-gallery' ), number_format_i18n( $count ) ) ) . '</span>';
+		$html .= '</a></li>';
+	}
+	$html .= '</ul>';
+	return $html;
+}
