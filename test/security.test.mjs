@@ -410,13 +410,13 @@ ok(r.status === 200 && r.data.user.mfaEnabled === false && r.data.user.recoveryC
   await alice('PUT', `/api/photos/${pid}/edits`, { edits: { rotate: 90 } });
   const bobS = bob; // still signed in from the passkey section
   ok((await bobS('GET', '/api/auth/me')).status === 200, 'bob session active');
-  ok((await bobS('GET', `/api/photos/${pid}/img/base`)).status === 404, 'album viewer cannot fetch the unedited base image (M5)');
-  ok((await alice('GET', `/api/photos/${pid}/img/base`)).status === 200, 'owner still can');
+  // One shared library: every signed-in user can edit library photos, so an album "viewer"
+  // role doesn't limit them; they get what the uploader gets. Outsiders (public links) don't, below.
+  ok((await bobS('GET', `/api/photos/${pid}/img/base`)).status === 200, 'library member can fetch the unedited base image');
+  ok((await alice('GET', `/api/photos/${pid}/img/base`)).status === 200, 'uploader can too');
   let orig = await fetch(`${BASE}/api/photos/${pid}/original`, { headers: { cookie: [...bobS.jar].map(([k, v]) => `${k}=${v}`).join('; ') } });
   let buf = Buffer.from(await orig.arrayBuffer());
-  ok(orig.status === 200 && !buf.includes(Buffer.from('TestCam')) && orig.headers.get('content-type') === 'image/jpeg', 'album viewer gets a metadata-free original (M5)');
-  const meta = await sharp(buf).metadata();
-  ok(meta.width < meta.height, `viewer original has the owner's edits (rotated ${meta.width}x${meta.height})`);
+  ok(orig.status === 200 && buf.includes(Buffer.from('TestCam')), 'library member gets the untouched original');
   orig = await fetch(`${BASE}/api/photos/${pid}/original`, { headers: { cookie: [...alice.jar].map(([k, v]) => `${k}=${v}`).join('; ') } });
   buf = Buffer.from(await orig.arrayBuffer());
   ok(buf.includes(Buffer.from('TestCam')), 'owner gets the untouched original');
@@ -425,7 +425,9 @@ ok(r.status === 200 && r.data.user.mfaEnabled === false && r.data.user.recoveryC
   const tk = r.data.album.shareToken;
   orig = await fetch(`${BASE}/api/public/albums/${tk}/photos/${pid}/original`);
   buf = Buffer.from(await orig.arrayBuffer());
-  ok(orig.status === 200 && !buf.includes(Buffer.from('TestCam')), 'public original with hidden location is stripped (M5)');
+  ok(orig.status === 200 && !buf.includes(Buffer.from('TestCam')) && orig.headers.get('content-type') === 'image/jpeg', 'public original with hidden location is stripped (M5)');
+  const meta = await sharp(buf).metadata();
+  ok(meta.width < meta.height, `public original has the edits (rotated ${meta.width}x${meta.height})`);
   // zip entry names
   const z = await fetch(`${BASE}/api/public/albums/${tk}/zip`);
   const zb = Buffer.from(await z.arrayBuffer());
