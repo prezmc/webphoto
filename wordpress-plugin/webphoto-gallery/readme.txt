@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.0
+Stable tag: 1.5.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -40,7 +40,7 @@ You don't need to type these: the picker inserts them. For reference:
 
 * `gallery` — a public gallery name (the part after `/g/`), a public gallery link, or a shared album link. Required.
 * `photos` — photo IDs to show, in order (set by the picker). Leave out to show the whole album.
-* `order` — for a whole album: `newest` first (default) or `oldest` first.
+* `order` — for a whole album: `album` (default: as arranged in WebPhoto, or oldest first if it hasn't been arranged), `oldest` first or `newest` first.
 * `columns` — 1 to 8 (default 4).
 * `size` — how big each photo appears: `small`, `medium`, `large`, or `full` to fill the width (default). Bigger sizes load sharper images.
 * `layout` — `grid` (square crops, default) or `masonry` (whole photos).
@@ -89,6 +89,10 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.5.0 =
+* Albums now show oldest first by default, like in WebPhoto. An album arranged by hand in WebPhoto keeps its own order. (Needs an up-to-date WebPhoto.)
+* New "Album order" choice (the default) beside Oldest first and Newest first. Oldest and Newest now sort by date, so they also work on albums arranged by hand.
 
 = 1.4.0 =
 * Security: the account key must be a WebPhoto "Website plugin" key, which can list albums you already share and nothing else. Read-only and read & write keys are refused, so a hacked website can't reach the rest of your library. If you saved a read-only key before, the picker asks you to replace it (needs an up-to-date WebPhoto).

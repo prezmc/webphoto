@@ -147,9 +147,11 @@
 								label: __( 'Order', 'webphoto-gallery' ),
 								value: a.order,
 								options: [
-									{ label: __( 'Newest first', 'webphoto-gallery' ), value: 'newest' },
+									{ label: __( 'Album order', 'webphoto-gallery' ), value: 'album' },
 									{ label: __( 'Oldest first', 'webphoto-gallery' ), value: 'oldest' },
+									{ label: __( 'Newest first', 'webphoto-gallery' ), value: 'newest' },
 								],
+								help: __( 'Album order: as arranged in WebPhoto, or oldest first if it hasn\'t been arranged.', 'webphoto-gallery' ),
 								onChange: set( 'order' ),
 								__nextHasNoMarginBottom: true,
 						  } ),

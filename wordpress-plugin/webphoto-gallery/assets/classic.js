@@ -24,7 +24,7 @@
 		delete a.photos;
 		delete a.order;
 		if ( r.photos.length ) a.photos = r.photos.join( ',' );
-		else if ( r.order === 'oldest' ) a.order = 'oldest';
+		else if ( r.order === 'oldest' || r.order === 'newest' ) a.order = r.order;
 		delete a.size;
 		if ( r.size && r.size !== 'full' ) a.size = r.size;
 		return a;

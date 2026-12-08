@@ -34,7 +34,7 @@
 	// Same choices and labels as WebPhoto's own sort menus.
 	var ALBUM_SORTS = [ [ 'newest', 'sortNewestPhotos', 'Newest photos' ], [ 'oldest', 'sortOldestPhotos', 'Oldest photos' ], [ 'recent', 'sortRecent', 'Recently updated' ], [ 'title', 'sortTitle', 'Title A–Z' ], [ 'count', 'sortCount', 'Most photos' ] ];
 	var PHOTO_SIZES = [ [ 'small', 'sizeSmall', 'Small photos' ], [ 'medium', 'sizeMedium', 'Medium photos' ], [ 'large', 'sizeLarge', 'Large photos' ], [ 'full', 'sizeFull', 'Fill the width' ] ];
-	var PHOTO_SORTS = [ [ 'newest', 'sortNewest', 'Newest first' ], [ 'oldest', 'sortOldest', 'Oldest first' ] ];
+	var PHOTO_SORTS = [ [ 'album', 'sortAlbumOrder', 'Album order' ], [ 'oldest', 'sortOldest', 'Oldest first' ], [ 'newest', 'sortNewest', 'Newest first' ] ];
 	var num = function ( v, d ) { return typeof v === 'number' ? v : d; };
 	var ALBUM_CMP = {
 		newest: function ( a, b ) { return num( b.lastAt, -Infinity ) - num( a.lastAt, -Infinity ); },
@@ -43,6 +43,15 @@
 		title: function ( a, b ) { return a.title.localeCompare( b.title, undefined, { numeric: true, sensitivity: 'base' } ); },
 		count: function ( a, b ) { return b.count - a.count; },
 	};
+	// Same rules as the page (includes/render.php): WebPhoto sends the album's own order
+	// (arranged by hand, or oldest first); "oldest"/"newest" sort by date when the album shows dates.
+	function orderPhotos( photos, sort, custom ) {
+		if ( sort !== 'oldest' && sort !== 'newest' ) return photos;
+		var dated = photos.every( function ( p ) { return typeof p.takenAt === 'number'; } );
+		if ( ! dated ) return sort === 'newest' && ! custom ? photos.slice().reverse() : photos;
+		var dir = sort === 'newest' ? -1 : 1;
+		return photos.slice().sort( function ( x, y ) { return ( ( x.takenAt - y.takenAt ) || ( x.id < y.id ? -1 : x.id > y.id ? 1 : 0 ) ) * dir; } );
+	}
 	function sortSelect( sorts, value, onChange ) {
 		var sel = el( 'select', { class: 'wpp-sort', 'aria-label': t( 'sortBy', 'Sort' ) } );
 		sorts.forEach( function ( d ) { sel.appendChild( el( 'option', { value: d[ 0 ], selected: d[ 0 ] === value } , [ t( d[ 1 ], d[ 2 ] ) ] ) ); } );
@@ -62,7 +71,7 @@
 			albums: null, album: null,
 			mode: opts.photos && opts.photos.length ? 'pick' : 'all',
 			albumSort: store.get( 'albumSort', 'newest' ),
-			photoSort: opts.order === 'oldest' ? 'oldest' : 'newest',
+			photoSort: opts.order === 'oldest' || opts.order === 'newest' ? opts.order : 'album',
 			picked: ( opts.photos || [] ).slice(),
 			size: opts.size || 'full',
 		};
@@ -237,8 +246,7 @@
 			} );
 			var meta = [ plural( a.count, t( 'onePhoto', '%1$s photo' ), t( 'manyPhotos', '%1$s photos' ) ) ];
 			if ( a.range ) meta.push( a.range );
-			// WebPhoto sends photos newest first; "Oldest first" just reverses that (works even when the album hides dates).
-			var ordered = state.photoSort === 'oldest' ? a.photos.slice().reverse() : a.photos;
+			var ordered = orderPhotos( a.photos, state.photoSort, a.customOrder );
 			var tools = el( 'div', { class: 'wpp-pick-tools' } );
 			tools.appendChild( sortSelect( PHOTO_SORTS, state.photoSort, function ( v ) {
 				state.photoSort = v;

@@ -12,7 +12,7 @@
 		"gallery": { "type": "string", "default": "" },
 		"albumTitle": { "type": "string", "default": "" },
 		"photos": { "type": "array", "items": { "type": "string" }, "default": [] },
-		"order": { "type": "string", "enum": [ "newest", "oldest" ], "default": "newest" },
+		"order": { "type": "string", "enum": [ "album", "oldest", "newest" ], "default": "album" },
 		"columns": { "type": "number", "default": 4 },
 		"size": { "type": "string", "enum": [ "small", "medium", "large", "full" ], "default": "full" },
 		"layout": { "type": "string", "enum": [ "grid", "masonry" ], "default": "grid" },

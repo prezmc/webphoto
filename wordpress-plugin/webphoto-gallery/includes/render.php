@@ -38,7 +38,7 @@ function webphoto_gallery_shortcode( $atts ) {
 		array(
 			'gallery'     => '',
 			'photos'      => '',
-			'order'       => 'newest',
+			'order'       => 'album',
 			'columns'     => 4,
 			'size'        => 'full',
 			'layout'      => 'grid',
@@ -59,7 +59,7 @@ function webphoto_gallery_block_render( $attributes ) {
 	$atts = array(
 		'gallery'     => isset( $a['gallery'] ) ? $a['gallery'] : '',
 		'photos'      => isset( $a['photos'] ) && is_array( $a['photos'] ) ? implode( ',', $a['photos'] ) : '',
-		'order'       => isset( $a['order'] ) ? $a['order'] : 'newest',
+		'order'       => isset( $a['order'] ) ? $a['order'] : 'album',
 		'columns'     => isset( $a['columns'] ) ? $a['columns'] : 4,
 		'size'        => isset( $a['size'] ) ? $a['size'] : 'full',
 		'layout'      => isset( $a['layout'] ) ? $a['layout'] : 'grid',
@@ -77,6 +77,38 @@ function webphoto_gallery_block_render( $attributes ) {
 		return '<div ' . get_block_wrapper_attributes() . '>' . $html . '</div>';
 	}
 	return $html;
+}
+
+/**
+ * A whole album's photos in the chosen order. WebPhoto sends them in the album's own order:
+ * as arranged by hand when the album has a custom order, otherwise oldest first.
+ * "album" keeps that order; "oldest"/"newest" sort by date. When the album hides its dates
+ * there's nothing to sort by, so an album that isn't hand-arranged is reversed for "newest"
+ * and a hand-arranged one stays as arranged.
+ */
+function webphoto_gallery_order_photos( $photos, $order, $custom ) {
+	if ( ! in_array( $order, array( 'oldest', 'newest' ), true ) || count( $photos ) < 2 ) {
+		return $photos;
+	}
+	$dated = true;
+	foreach ( $photos as $p ) {
+		if ( ! isset( $p['takenAt'] ) || ! is_numeric( $p['takenAt'] ) ) {
+			$dated = false;
+			break;
+		}
+	}
+	if ( ! $dated ) {
+		return ( 'newest' === $order && ! $custom ) ? array_reverse( $photos ) : $photos;
+	}
+	$dir = 'newest' === $order ? -1 : 1;
+	usort( $photos, function ( $a, $b ) use ( $dir ) {
+		$c = $a['takenAt'] <=> $b['takenAt'];
+		if ( 0 === $c ) {
+			$c = strcmp( (string) ( isset( $a['id'] ) ? $a['id'] : '' ), (string) ( isset( $b['id'] ) ? $b['id'] : '' ) );
+		}
+		return $c * $dir;
+	} );
+	return $photos;
 }
 
 function webphoto_gallery_render_album( $atts ) {
@@ -110,8 +142,8 @@ function webphoto_gallery_render_album( $atts ) {
 	$picked = array_values( array_filter( array_map( 'trim', explode( ',', (string) ( isset( $atts['photos'] ) ? $atts['photos'] : '' ) ) ), function ( $id ) {
 		return '' !== $id && preg_match( '~^[A-Za-z0-9_-]+$~', $id );
 	} ) );
-	if ( ! $picked && isset( $atts['order'] ) && 'oldest' === $atts['order'] ) {
-		$photos = array_reverse( $photos ); // WebPhoto sends newest first.
+	if ( ! $picked ) {
+		$photos = webphoto_gallery_order_photos( $photos, isset( $atts['order'] ) ? (string) $atts['order'] : 'album', ! empty( $album['customOrder'] ) );
 	}
 	if ( $picked ) {
 		$by_id = array();

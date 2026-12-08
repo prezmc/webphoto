@@ -157,6 +157,8 @@ function webphoto_gallery_rest_album( WP_REST_Request $req ) {
 			'caption' => ! empty( $meta['caption'] ) && ! empty( $p['description'] ) ? (string) $p['description'] : '',
 			'w'       => isset( $p['width'] ) ? (int) $p['width'] : 0,
 			'h'       => isset( $p['height'] ) ? (int) $p['height'] : 0,
+			// For the picker's Oldest/Newest sort; WebPhoto leaves it out when the album hides dates.
+			'takenAt' => isset( $p['takenAt'] ) && is_numeric( $p['takenAt'] ) ? (float) $p['takenAt'] : null,
 		);
 	}
 	$parsed = webphoto_gallery_parse_ref( (string) $req['ref'] );
@@ -168,6 +170,7 @@ function webphoto_gallery_rest_album( WP_REST_Request $req ) {
 		'range'  => webphoto_gallery_short_range( isset( $album['firstAt'] ) ? $album['firstAt'] : null, isset( $album['lastAt'] ) ? $album['lastAt'] : null ),
 		'url'    => webphoto_gallery_album_page_url( $token, '' !== $slug ? $slug : null ),
 		'photos' => $photos,
+		'customOrder' => ! empty( $album['customOrder'] ),
 		'shared' => '' === $slug,
 		'pasted' => $parsed ? $parsed['type'] : '',
 	);
