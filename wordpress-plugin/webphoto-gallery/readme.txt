@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.9.0
+Stable tag: 1.9.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -94,6 +94,9 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.9.1 =
+* Fix: in the classic editor, the gallery preview could be cut off after changing its layout with the pencil (for example to Vertical column). The preview now grows to fit as photos load.
 
 = 1.9.0 =
 * New layout: Vertical column. Photos one under another, each whole in its original shape (no cropping). Photo size sets how wide they are; alignment works too.

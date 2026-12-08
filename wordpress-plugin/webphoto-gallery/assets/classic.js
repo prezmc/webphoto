@@ -67,15 +67,43 @@
 	var head = cfg.css ? '<link rel="stylesheet" href="' + escapeHtml( cfg.css ) + '">' : '';
 	var note = function ( text ) { return '<p style="font:13px/1.5 sans-serif;color:#646970;margin:8px 0">' + escapeHtml( text ) + '</p>'; };
 
+	// WordPress sizes the preview frame only when its HTML changes (and not at all for 3 seconds after
+	// an edit), so a photo that loads later, or in a different shape than WebPhoto reported, got cut
+	// off. Keep the frame as tall as its content whenever that changes.
+	var fitFrame = function ( editor, node ) {
+		var self = this;
+		var iframe = node && node.querySelector( 'iframe' );
+		var doc = iframe && iframe.contentDocument;
+		var win = iframe && iframe.contentWindow;
+		if ( ! doc || ! doc.body || ! win ) return;
+		var fit = function () {
+			if ( ! iframe.contentWindow || ! doc.body ) return;
+			var h = Math.ceil( parseFloat( win.getComputedStyle( doc.body ).height ) || doc.body.offsetHeight );
+			if ( h > 0 && Math.abs( iframe.offsetHeight - h ) > 1 ) {
+				iframe.style.height = h + 'px';
+				self.iframeHeight = h;
+				editor.nodeChanged();
+			}
+		};
+		if ( win.ResizeObserver ) new win.ResizeObserver( fit ).observe( doc.body );
+		doc.addEventListener( 'load', fit, true ); // Each photo as it arrives.
+		fit();
+	};
+
+	// render() (not setIframes) so WordPress keeps the HTML: it reuses a view when the same shortcode
+	// comes back (switching a layout back, Visual/Code tabs) and would otherwise show only a spinner.
 	var preview = {
 		initialize: function () {
 			var self = this;
+			var show = function ( body ) { self.render( { sandbox: true, head: head, body: body } ); };
 			wp.apiFetch( { path: '/webphoto-gallery/v1/preview?text=' + encodeURIComponent( this.text ) } ).then( function ( r ) {
-				self.setIframes( head, r && r.html ? r.html : note( cfg.failed || 'Couldn’t load the preview.' ) );
+				// Inside the editor's nested frames lazy loading can hold photos back; load them now.
+				show( r && r.html ? String( r.html ).replace( / loading="lazy"/g, '' ) : note( cfg.failed || 'Couldn’t load the preview.' ) );
 			} ).catch( function () {
-				self.setIframes( head, note( cfg.failed || 'Couldn’t load the preview.' ) );
+				show( note( cfg.failed || 'Couldn’t load the preview.' ) );
 			} );
 		},
+		bindNode: fitFrame,
 	};
 
 	wp.mce.views.register( 'webphoto', Object.assign( {}, preview, {
