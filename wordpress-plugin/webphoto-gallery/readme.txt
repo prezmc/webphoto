@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.0
+Stable tag: 1.8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -51,7 +51,7 @@ You don't need to type these: the picker inserts them. For reference:
 * `limit` — show at most this many photos, with a "See all" link (default 0 = all).
 * `link` — `lightbox` (default), `webphoto` (opens the album on WebPhoto) or `none`.
 * `title`, `description` — `yes` to show the album's name (with its photo count) or description above the photos. Off by default.
-* `captions` — `yes` (default) or `no`.
+* `captions` — `no` hides photo captions, on the photos and in the large view. Default `yes` (shown when the album shares captions).
 
 `[webphoto_galleries columns="3" limit="0"]` lists all public galleries on the server as cards that link to WebPhoto. Password-protected galleries are left out.
 
@@ -94,6 +94,9 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.8.1 =
+* Classic editor: "Captions: Hidden" in the picker's Layout & alignment panel hides photo captions (the block already has a Photo captions switch).
 
 = 1.8.0 =
 * Just the photos by default: the album's name, photo count and description no longer appear above a gallery unless you turn on "Album title" (block Text settings, the classic editor's Layout & alignment panel, or `title="yes"`). Galleries already in posts change too.

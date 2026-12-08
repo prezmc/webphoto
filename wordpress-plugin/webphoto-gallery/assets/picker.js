@@ -34,7 +34,7 @@
 	// Same choices and labels as WebPhoto's own sort menus.
 	var ALBUM_SORTS = [ [ 'newest', 'sortNewestPhotos', 'Newest photos' ], [ 'oldest', 'sortOldestPhotos', 'Oldest photos' ], [ 'recent', 'sortRecent', 'Recently updated' ], [ 'title', 'sortTitle', 'Title A–Z' ], [ 'count', 'sortCount', 'Most photos' ] ];
 	// How the photos sit in the post (classic editor only; blocks have these in the sidebar).
-	var DISPLAY_DEFAULTS = { layout: 'grid', columns: 4, size: 'full', align: '', shape: '', spacing: 'normal', dates: 'no', title: 'no' };
+	var DISPLAY_DEFAULTS = { layout: 'grid', columns: 4, size: 'full', align: '', shape: '', spacing: 'normal', dates: 'no', title: 'no', captions: 'yes' };
 	var DISPLAY = {
 		layout: [ [ 'grid', 'layoutGrid', 'Grid' ], [ 'mosaic', 'layoutMosaic', 'Featured (one big photo)' ], [ 'slideshow', 'layoutSlideshow', 'Slideshow' ], [ 'masonry', 'layoutMasonry', 'Whole photos (masonry)' ] ],
 		align: [ [ '', 'alignNone', 'None' ], [ 'left', 'alignLeft', 'Left, text wraps around' ], [ 'center', 'alignCenter', 'Center' ], [ 'right', 'alignRight', 'Right, text wraps around' ], [ 'wide', 'alignWide', 'Wide' ], [ 'full', 'alignFull', 'Full width' ] ],
@@ -43,6 +43,7 @@
 		spacing: [ [ 'none', 'spacingNone', 'None' ], [ 'small', 'spacingSmall', 'Small' ], [ 'normal', 'spacingNormal', 'Normal' ], [ 'large', 'spacingLarge', 'Large' ] ],
 		dates: [ [ 'no', 'datesHidden', 'Hidden' ], [ 'yes', 'datesShown', 'Shown' ] ],
 		title: [ [ 'no', 'datesHidden', 'Hidden' ], [ 'yes', 'datesShown', 'Shown' ] ],
+		captions: [ [ 'yes', 'datesShown', 'Shown' ], [ 'no', 'datesHidden', 'Hidden' ] ],
 	};
 	var PHOTO_SORTS = [ [ 'album', 'sortAlbumOrder', 'Album order' ], [ 'oldest', 'sortOldest', 'Oldest first' ], [ 'newest', 'sortNewest', 'Newest first' ] ];
 	var num = function ( v, d ) { return typeof v === 'number' ? v : d; };
@@ -160,6 +161,7 @@
 				if ( d.layout !== 'masonry' ) fields.appendChild( field( 'shape', t( 'photoShape', 'Photo shape' ), DISPLAY.shape ) );
 				fields.appendChild( field( 'spacing', t( 'spacing', 'Space between photos' ), DISPLAY.spacing ) );
 				fields.appendChild( field( 'title', t( 'albumTitle', 'Album title & description' ), DISPLAY.title ) );
+				fields.appendChild( field( 'captions', t( 'captions', 'Captions' ), DISPLAY.captions ) );
 				fields.appendChild( field( 'dates', t( 'dates', 'Dates' ), DISPLAY.dates ) );
 				var bits = [ label( DISPLAY.layout, d.layout ) ];
 				if ( d.align ) bits.push( label( DISPLAY.align, d.align ) );
