@@ -526,6 +526,32 @@ ok((await fetch(`${BASE}/api/photos`, { headers: { Authorization: `Bearer ${key}
   ok((await fetch(`${BASE}/css/themes/darkroom.css`)).status === 200, 'themes: stylesheets served');
 }
 
+// ---- Album photo order: oldest first unless arranged by hand ----
+{
+  const olive = client();
+  await admin('POST', '/api/admin/users', { username: 'olive', password: USER_PW });
+  await olive('POST', '/api/auth/login', { username: 'olive', password: USER_PW });
+  const ids = [];
+  for (const [i, day] of ['2021:05:03', '2019:01:02', '2020:03:04'].entries()) {
+    const buf = await sharp({ create: { width: 320, height: 200, channels: 3, background: { r: 10 + i * 70, g: 60, b: 200 - i * 50 } } })
+      .withExif({ IFD2: { DateTimeOriginal: `${day} 12:00:00` } }).jpeg().toBuffer();
+    const f = new FormData(); f.append('name', `order${i}.jpg`); f.append('file', new Blob([buf]), `order${i}.jpg`);
+    ids.push((await olive('POST', '/api/photos/upload', f)).data.photo.id);
+  }
+  const [y2021, y2019, y2020] = ids;
+  const al = (await olive('POST', '/api/albums', { title: 'Order', photoIds: ids })).data.album;
+  const tk = (await olive('PUT', `/api/albums/${al.id}/sharing`, { visibility: 'link' })).data.album.shareToken;
+  const order = async () => (await olive('GET', `/api/albums/${al.id}`)).data.photos.map((p) => p.id).join();
+  const pubOrder = async () => (await (await fetch(`${BASE}/api/public/albums/${tk}`)).json()).photos.map((p) => p.id).join();
+  ok(await order() === [y2019, y2020, y2021].join(), 'album order: oldest first by default');
+  ok(await pubOrder() === [y2019, y2020, y2021].join(), 'album order: shared link oldest first by default');
+  ok((await olive('GET', `/api/albums/${al.id}`)).data.album.cover?.id === y2019, 'album order: automatic cover is the first (oldest) photo');
+  await olive('PUT', `/api/albums/${al.id}/order`, { ids: [y2020, y2021, y2019] });
+  ok(await order() === [y2020, y2021, y2019].join() && await pubOrder() === [y2020, y2021, y2019].join(), 'album order: custom order kept');
+  await olive('DELETE', `/api/albums/${al.id}/order`);
+  ok(await order() === [y2019, y2020, y2021].join(), 'album order: back to oldest first');
+}
+
 // ---- Misc hardening ----
 ok((await admin('GET', '/api/admin/audit?limit=-1')).data.entries.length <= 500, 'audit limit clamped');
 r = await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });

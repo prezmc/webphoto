@@ -23,10 +23,10 @@ function requireAlbum(id, user, roles = ['owner', 'contributor', 'viewer']) {
   return acc;
 }
 
-/** ORDER BY for an album's photos (album_photos ap JOIN photos p): hand-arranged, or newest first. */
+/** ORDER BY for an album's photos (album_photos ap JOIN photos p): hand-arranged, or oldest first. */
 export const photoOrder = (a) => (a.custom_order
   ? 'ap.position IS NULL, ap.position, ap.added_at, p.id'
-  : 'p.taken_at DESC, p.id DESC');
+  : 'p.taken_at ASC, p.id ASC');
 
 const ALBUM_COLS = `a.*, COALESCE(u.display_name, 'Shared library') AS owner_name,
   (SELECT COUNT(*) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS photo_count,
@@ -36,7 +36,7 @@ const ALBUM_COLS = `a.*, COALESCE(u.display_name, 'Shared library') AS owner_nam
 function coverOf(a) {
   let c = a.cover_photo_id && db.prepare('SELECT id, version FROM photos WHERE id = ? AND deleted_at IS NULL').get(a.cover_photo_id);
   if (!c) {
-    // No chosen cover: the album's first photo (as arranged, or the newest).
+    // No chosen cover: the album's first photo (as arranged, or the oldest).
     c = db.prepare(`SELECT p.id, p.version FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
       WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY ${photoOrder(a)} LIMIT 1`).get(a.id);
   }
@@ -245,7 +245,7 @@ r.put('/:id/order', (req, res) => {
   res.json({ ok: true, customOrder: true });
 });
 
-// Back to showing the album newest first. Arranging it again starts from that order.
+// Back to showing the album oldest first (by date). Arranging it again starts from that order.
 r.delete('/:id/order', (req, res) => {
   const { album } = requireAlbum(req.params.id, req.user, ['owner', 'contributor']);
   db.prepare('UPDATE albums SET custom_order = 0, updated_at = ? WHERE id = ?').run(now(), album.id);

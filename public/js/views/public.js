@@ -34,13 +34,13 @@ export async function shareView(root, app, token, slug) {
     urls, grouped: false, selectable: false, showFavorites: false,
     onOpen: (i) => openViewer({ photos: grid.photos, index: i, urls, mode: 'public', allowDownload: album.allowDownload }),
   });
-  // Photos come in the album's own order (arranged by hand, or newest first).
+  // Photos come in the album's own order (arranged by hand, or oldest first).
   photos.forEach((p, i) => { p.pos = i; });
   grid.photos = photos;
   // Dates only when the owner shows them on this album.
   const hasDates = photos.some((p) => p.takenAt != null);
-  const sorts = [...(album.customOrder ? [['custom', 'Album order']] : []), ['newest', 'Newest first'], ['oldest', 'Oldest first']];
-  const sorter = hasDates ? sortLoaded(grid, { sorts, defaultSort: album.customOrder ? 'custom' : 'newest' }) : null;
+  const sorts = [...(album.customOrder ? [['custom', 'Album order']] : []), ['oldest', 'Oldest first'], ['newest', 'Newest first']];
+  const sorter = hasDates ? sortLoaded(grid, { sorts, defaultSort: album.customOrder ? 'custom' : 'oldest' }) : null;
   sorter?.apply();
   main.append(
     h('div.album-hero',

@@ -147,7 +147,7 @@ export async function albumView(ctx, id) {
     onSelect: (ids) => showSelection(ids),
     onReorder: (ids) => saveOrder(ids),
   });
-  // The server sends photos in the album's own order (arranged by hand, or newest first).
+  // The server sends photos in the album's own order (arranged by hand, or oldest first).
   data.photos.forEach((p, i) => { p.pos = i; });
   grid.photos = data.photos;
   let shownInfo = null;
@@ -157,10 +157,10 @@ export async function albumView(ctx, id) {
   // Turns on Custom order (dragging) in one click; the Sort menu still has every view.
   const arrangeBtn = h('button.btn', {
     title: 'Arrange photos by dragging them',
-    onClick: () => sorter.set(arrangeBtn.classList.contains('on') ? { sort: 'newest' } : { sort: 'custom', from: '', to: '' }),
+    onClick: () => sorter.set(arrangeBtn.classList.contains('on') ? { sort: 'oldest' } : { sort: 'custom', from: '', to: '' }),
   }, icon('sort'), 'Custom order');
   const sorter = sortLoaded(grid, {
-    sorts, defaultSort: album.customOrder ? 'custom' : 'newest',
+    sorts, defaultSort: album.customOrder ? 'custom' : 'oldest',
     onApply: (info) => {
       shownInfo = info;
       updateCount();
@@ -222,9 +222,9 @@ export async function albumView(ctx, id) {
     owner && album.coverChosen && { icon: 'image', label: 'Use first photo as cover', onClick: async () => {
       try { const r = await patch(`/api/albums/${album.id}`, { coverPhotoId: null }); album.coverChosen = r.album.coverChosen; toast('The cover is now the album’s first photo'); } catch (e) { toastError(e); }
     } },
-    canAdd && album.customOrder && { icon: 'sort', label: 'Show newest first again', onClick: async () => {
-      if (!(await confirmDialog({ title: 'Stop using the custom order?', message: 'Everyone will see this album newest first again. You can arrange it again any time: choose “Custom order” and drag photos.', confirmLabel: 'Newest first' }))) return;
-      try { await del(`/api/albums/${album.id}/order`); toast('Album shows newest first'); ctx.navigate(`/albums/${album.id}`); } catch (e) { toastError(e); }
+    canAdd && album.customOrder && { icon: 'sort', label: 'Show oldest first again', onClick: async () => {
+      if (!(await confirmDialog({ title: 'Stop using the custom order?', message: 'Everyone will see this album oldest first again. You can arrange it again any time: choose “Custom order” and drag photos.', confirmLabel: 'Oldest first' }))) return;
+      try { await del(`/api/albums/${album.id}/order`); toast('Album shows oldest first'); ctx.navigate(`/albums/${album.id}`); } catch (e) { toastError(e); }
     } },
     album.shareToken && album.visibility !== 'private' && { icon: 'eye', label: 'View shared page', onClick: () => window.open(album.slug ? `/g/${album.slug}` : `/s/${album.shareToken}`, '_blank', 'noopener') },
     owner && '-',

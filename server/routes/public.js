@@ -98,7 +98,7 @@ r.get('/g/:slug', (req, res) => {
 r.get('/albums/:token', (req, res) => {
   const a = loadShare(req.params.token);
   if (!isUnlocked(req, a)) return res.status(401).json({ error: 'Password required', needPassword: true, title: a.title, ownerName: a.owner_name });
-  // In the album's own order: arranged by hand, or newest first.
+  // In the album's own order: arranged by hand, or oldest first.
   const photos = db.prepare(`SELECT p.* FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
     WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY ${photoOrder(a)}`).all(a.id);
   res.json({ album: publicAlbum(a), photos: photos.map((p) => publicPhoto(a, p)) });
