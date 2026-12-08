@@ -64,6 +64,10 @@
 /* Photo size: the grid never grows past columns x the chosen photo width. */
 .webphoto-gallery--sized .webphoto-gallery__grid { max-width: calc(var(--webphoto-columns, 4) * var(--webphoto-tile) + (var(--webphoto-columns, 4) - 1) * var(--webphoto-gap)); }
 
+/* Vertical column: one photo under another, whole (no cropping), in its own shape. */
+.webphoto-gallery--column .webphoto-gallery__grid { display: flex; flex-direction: column; }
+.webphoto-gallery--column .webphoto-gallery__item img { height: auto; }
+
 .webphoto-gallery--masonry .webphoto-gallery__grid { display: block; columns: var(--webphoto-columns, 4); column-gap: var(--webphoto-gap); }
 .webphoto-gallery--masonry .webphoto-gallery__item { break-inside: avoid; margin-bottom: var(--webphoto-gap); }
 

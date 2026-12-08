@@ -130,9 +130,11 @@ function webphoto_gallery_render_album( $atts, $as_block = false ) {
 	}
 
 	$columns = max( 1, min( 8, (int) $atts['columns'] ) );
-	$layout  = in_array( $atts['layout'], array( 'grid', 'masonry', 'mosaic', 'slideshow' ), true ) ? $atts['layout'] : 'grid';
+	$layout  = in_array( $atts['layout'], array( 'grid', 'masonry', 'mosaic', 'slideshow', 'column' ), true ) ? $atts['layout'] : 'grid';
 	if ( 'mosaic' === $layout ) {
 		$columns = max( 3, $columns ); // One big photo needs room beside it.
+	} elseif ( 'column' === $layout ) {
+		$columns = 1; // One photo under another, each whole.
 	}
 	$align   = isset( $atts['align'] ) && in_array( $atts['align'], array( 'left', 'center', 'right', 'wide', 'full' ), true ) ? $atts['align'] : '';
 	$shapes  = array(
@@ -270,7 +272,7 @@ function webphoto_gallery_render_album( $atts, $as_block = false ) {
 
 		$img = '<img src="' . esc_url( webphoto_gallery_photo_url( $token, $p, 'thumb' ) ) . '" alt="' . esc_attr( $alt ) . '" loading="lazy" decoding="async"';
 		if ( $w > 0 && $h > 0 ) {
-			$img .= ' width="' . $w . '" height="' . $h . '"' . webphoto_gallery_srcset( $token, $p, $w, $h, $columns, $tile, 'masonry' !== $layout );
+			$img .= ' width="' . $w . '" height="' . $h . '"' . webphoto_gallery_srcset( $token, $p, $w, $h, $columns, $tile, ! in_array( $layout, array( 'masonry', 'column' ), true ) );
 		}
 		$img .= '>';
 		if ( $is_video ) {

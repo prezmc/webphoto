@@ -130,6 +130,7 @@
 							{ label: __( 'Featured (one big photo)', 'webphoto-gallery' ), value: 'mosaic' },
 							{ label: __( 'Slideshow', 'webphoto-gallery' ), value: 'slideshow' },
 							{ label: __( 'Whole photos (masonry)', 'webphoto-gallery' ), value: 'masonry' },
+							{ label: __( 'Vertical column (whole photos)', 'webphoto-gallery' ), value: 'column' },
 						],
 						onChange: function ( v ) {
 							var o = { layout: v };
@@ -141,7 +142,7 @@
 						help: __( 'Use the alignment buttons in the toolbar to place it left, center or right, with text flowing around it.', 'webphoto-gallery' ),
 						__nextHasNoMarginBottom: true,
 					} ),
-					el( c.RangeControl, {
+					a.layout === 'column' ? null : el( c.RangeControl, {
 						label: a.layout === 'slideshow' ? __( 'Photos at a time', 'webphoto-gallery' ) : __( 'Columns', 'webphoto-gallery' ),
 						min: a.layout === 'mosaic' ? 3 : 1,
 						max: a.layout === 'slideshow' ? 4 : 8,
@@ -157,7 +158,7 @@
 						help: __( 'How big each photo appears. Bigger sizes load sharper images.', 'webphoto-gallery' ),
 						__nextHasNoMarginBottom: true,
 					} ),
-					a.layout === 'masonry'
+					a.layout === 'masonry' || a.layout === 'column'
 						? null
 						: el( c.SelectControl, {
 								label: __( 'Photo shape', 'webphoto-gallery' ),

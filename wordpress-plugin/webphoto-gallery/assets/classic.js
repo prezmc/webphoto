@@ -32,6 +32,7 @@
 				delete a[ k ];
 				if ( r.display[ k ] !== undefined && String( r.display[ k ] ) !== String( defaults[ k ] ) ) a[ k ] = r.display[ k ];
 			} );
+			if ( a.layout === 'column' ) { delete a.columns; delete a.shape; } // Not used by a vertical column.
 			// One switch for the album's name and its description.
 			delete a.description;
 			if ( a.title === 'yes' ) a.description = 'yes';

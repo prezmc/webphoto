@@ -15,7 +15,7 @@
 		"order": { "type": "string", "enum": [ "album", "oldest", "newest" ], "default": "album" },
 		"columns": { "type": "number", "default": 4 },
 		"size": { "type": "string", "enum": [ "small", "medium", "large", "full" ], "default": "full" },
-		"layout": { "type": "string", "enum": [ "grid", "masonry", "mosaic", "slideshow" ], "default": "grid" },
+		"layout": { "type": "string", "enum": [ "grid", "masonry", "mosaic", "slideshow", "column" ], "default": "grid" },
 		"shape": { "type": "string", "enum": [ "", "square", "landscape", "portrait", "wide" ], "default": "" },
 		"spacing": { "type": "string", "enum": [ "none", "small", "normal", "large" ], "default": "normal" },
 		"limit": { "type": "number", "default": 0 },

@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.1
+Stable tag: 1.9.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -43,7 +43,7 @@ You don't need to type these: the picker inserts them. For reference:
 * `order` — for a whole album: `album` (default: as arranged in WebPhoto, or oldest first if it hasn't been arranged), `oldest` first or `newest` first.
 * `columns` — 1 to 8 (default 4). For a slideshow, how many photos show at a time.
 * `size` — how big each photo appears: `small`, `medium`, `large`, or `full` to fill the width (default). Bigger sizes load sharper images.
-* `layout` — `grid` (default), `mosaic` (one big photo with smaller ones beside it), `slideshow` (swipe or use the arrows), or `masonry` (whole photos, no cropping).
+* `layout` — `grid` (default), `mosaic` (one big photo with smaller ones beside it), `slideshow` (swipe or use the arrows), `masonry` (whole photos, no cropping), or `column` (one photo under another, each whole in its original shape; `size` sets how wide).
 * `align` — `left` or `right` (text flows around the photos), `center`, `wide` or `full` (if your theme supports them). Default: none.
 * `shape` — photo shape for grid, mosaic and slideshow: `square`, `landscape` (3:2), `portrait` (2:3) or `wide` (16:9). Default: square, or landscape for slideshows.
 * `spacing` — space between photos: `none`, `small`, `normal` (default) or `large`.
@@ -94,6 +94,9 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.9.0 =
+* New layout: Vertical column. Photos one under another, each whole in its original shape (no cropping). Photo size sets how wide they are; alignment works too.
 
 = 1.8.1 =
 * Classic editor: "Captions: Hidden" in the picker's Layout & alignment panel hides photo captions (the block already has a Photo captions switch).

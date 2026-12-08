@@ -36,7 +36,7 @@
 	// How the photos sit in the post (classic editor only; blocks have these in the sidebar).
 	var DISPLAY_DEFAULTS = { layout: 'grid', columns: 4, size: 'full', align: '', shape: '', spacing: 'normal', dates: 'no', title: 'no', captions: 'yes' };
 	var DISPLAY = {
-		layout: [ [ 'grid', 'layoutGrid', 'Grid' ], [ 'mosaic', 'layoutMosaic', 'Featured (one big photo)' ], [ 'slideshow', 'layoutSlideshow', 'Slideshow' ], [ 'masonry', 'layoutMasonry', 'Whole photos (masonry)' ] ],
+		layout: [ [ 'grid', 'layoutGrid', 'Grid' ], [ 'mosaic', 'layoutMosaic', 'Featured (one big photo)' ], [ 'slideshow', 'layoutSlideshow', 'Slideshow' ], [ 'masonry', 'layoutMasonry', 'Whole photos (masonry)' ], [ 'column', 'layoutColumn', 'Vertical column (whole photos)' ] ],
 		align: [ [ '', 'alignNone', 'None' ], [ 'left', 'alignLeft', 'Left, text wraps around' ], [ 'center', 'alignCenter', 'Center' ], [ 'right', 'alignRight', 'Right, text wraps around' ], [ 'wide', 'alignWide', 'Wide' ], [ 'full', 'alignFull', 'Full width' ] ],
 		size: [ [ 'small', 'sizeSmall', 'Small' ], [ 'medium', 'sizeMedium', 'Medium' ], [ 'large', 'sizeLarge', 'Large' ], [ 'full', 'sizeFull', 'Fill the width' ] ],
 		shape: [ [ '', 'shapeDefault', 'Default' ], [ 'square', 'shapeSquare', 'Square' ], [ 'landscape', 'shapeLandscape', 'Landscape (3:2)' ], [ 'portrait', 'shapePortrait', 'Portrait (2:3)' ], [ 'wide', 'shapeWide', 'Widescreen (16:9)' ] ],
@@ -156,16 +156,16 @@
 				fields.textContent = '';
 				fields.appendChild( field( 'layout', t( 'layout', 'Layout' ), DISPLAY.layout ) );
 				fields.appendChild( field( 'align', t( 'alignment', 'Alignment' ), aligns ) );
-				fields.appendChild( field( 'columns', d.layout === 'slideshow' ? t( 'perView', 'Photos at a time' ) : t( 'columns', 'Columns' ), cols ) );
+				if ( d.layout !== 'column' ) fields.appendChild( field( 'columns', d.layout === 'slideshow' ? t( 'perView', 'Photos at a time' ) : t( 'columns', 'Columns' ), cols ) );
 				fields.appendChild( field( 'size', t( 'photoSize', 'Photo size' ), DISPLAY.size ) );
-				if ( d.layout !== 'masonry' ) fields.appendChild( field( 'shape', t( 'photoShape', 'Photo shape' ), DISPLAY.shape ) );
+				if ( d.layout !== 'masonry' && d.layout !== 'column' ) fields.appendChild( field( 'shape', t( 'photoShape', 'Photo shape' ), DISPLAY.shape ) );
 				fields.appendChild( field( 'spacing', t( 'spacing', 'Space between photos' ), DISPLAY.spacing ) );
 				fields.appendChild( field( 'title', t( 'albumTitle', 'Album title & description' ), DISPLAY.title ) );
 				fields.appendChild( field( 'captions', t( 'captions', 'Captions' ), DISPLAY.captions ) );
 				fields.appendChild( field( 'dates', t( 'dates', 'Dates' ), DISPLAY.dates ) );
 				var bits = [ label( DISPLAY.layout, d.layout ) ];
 				if ( d.align ) bits.push( label( DISPLAY.align, d.align ) );
-				bits.push( ( d.layout === 'slideshow' ? t( 'perView', 'Photos at a time' ) : t( 'columns', 'Columns' ) ) + ': ' + d.columns );
+				if ( d.layout !== 'column' ) bits.push( ( d.layout === 'slideshow' ? t( 'perView', 'Photos at a time' ) : t( 'columns', 'Columns' ) ) + ': ' + d.columns );
 				bits.push( label( DISPLAY.size, d.size ) );
 				summary.textContent = t( 'layoutAlign', 'Layout & alignment' ) + ' — ' + bits.join( ' · ' );
 			}
