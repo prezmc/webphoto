@@ -19,8 +19,8 @@
 		"shape": { "type": "string", "enum": [ "", "square", "landscape", "portrait", "wide" ], "default": "" },
 		"spacing": { "type": "string", "enum": [ "none", "small", "normal", "large" ], "default": "normal" },
 		"limit": { "type": "number", "default": 0 },
-		"showTitle": { "type": "boolean", "default": true },
-		"showDescription": { "type": "boolean", "default": true },
+		"showTitle": { "type": "boolean", "default": false },
+		"showDescription": { "type": "boolean", "default": false },
 		"showCaptions": { "type": "boolean", "default": true },
 		"showDates": { "type": "boolean", "default": false },
 		"link": { "type": "string", "enum": [ "lightbox", "webphoto", "none" ], "default": "lightbox" }

@@ -26,12 +26,15 @@
 		if ( r.photos.length ) a.photos = r.photos.join( ',' );
 		else if ( r.order === 'oldest' || r.order === 'newest' ) a.order = r.order;
 		// Layout & alignment: only what differs from the defaults goes into the shortcode.
-		var defaults = { layout: 'grid', columns: 4, size: 'full', align: '', shape: '', spacing: 'normal', dates: 'no' };
+		var defaults = { layout: 'grid', columns: 4, size: 'full', align: '', shape: '', spacing: 'normal', dates: 'no', title: 'no' };
 		if ( r.display ) {
 			Object.keys( defaults ).forEach( function ( k ) {
 				delete a[ k ];
 				if ( r.display[ k ] !== undefined && String( r.display[ k ] ) !== String( defaults[ k ] ) ) a[ k ] = r.display[ k ];
 			} );
+			// One switch for the album's name and its description.
+			delete a.description;
+			if ( a.title === 'yes' ) a.description = 'yes';
 		}
 		return a;
 	}
@@ -90,6 +93,7 @@
 					shape: attrs.shape || '',
 					spacing: attrs.spacing || 'normal',
 					dates: /^(yes|1|true|on|show)$/i.test( attrs.dates || '' ) ? 'yes' : 'no',
+					title: /^(yes|1|true|on|show)$/i.test( attrs.title || '' ) ? 'yes' : 'no',
 				},
 				wideAlign: !! cfg.wide,
 				onSelect: function ( r ) { update( shortcode( applyPick( attrs, r ) ) ); },

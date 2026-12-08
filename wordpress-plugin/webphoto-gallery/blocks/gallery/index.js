@@ -224,8 +224,8 @@
 				el(
 					c.PanelBody,
 					{ title: __( 'Text', 'webphoto-gallery' ), initialOpen: false },
-					el( c.ToggleControl, { label: __( 'Album title', 'webphoto-gallery' ), checked: a.showTitle, onChange: set( 'showTitle' ), __nextHasNoMarginBottom: true } ),
-					el( c.ToggleControl, { label: __( 'Album description', 'webphoto-gallery' ), checked: a.showDescription, onChange: set( 'showDescription' ), __nextHasNoMarginBottom: true } ),
+					el( c.ToggleControl, { label: __( 'Album title', 'webphoto-gallery' ), help: __( 'The album’s name from WebPhoto and how many photos it has, above the photos.', 'webphoto-gallery' ), checked: !! a.showTitle, onChange: set( 'showTitle' ), __nextHasNoMarginBottom: true } ),
+					el( c.ToggleControl, { label: __( 'Album description', 'webphoto-gallery' ), checked: !! a.showDescription, onChange: set( 'showDescription' ), __nextHasNoMarginBottom: true } ),
 					el( c.ToggleControl, {
 						label: __( 'Dates', 'webphoto-gallery' ),
 						help: __( 'When the photos were taken, under the title and in the large view. Only if the album shares dates in WebPhoto.', 'webphoto-gallery' ),

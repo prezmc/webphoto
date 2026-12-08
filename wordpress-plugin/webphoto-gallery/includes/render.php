@@ -46,8 +46,8 @@ function webphoto_gallery_shortcode( $atts ) {
 			'shape'       => '',
 			'spacing'     => 'normal',
 			'limit'       => 0,
-			'title'       => 'yes',
-			'description' => 'yes',
+			'title'       => 'no', // Just the photos unless asked: title="yes" adds the album's name,
+			'description' => 'no', // description="yes" its description.
 			'captions'    => 'yes',
 			'dates'       => 'no',
 			'link'        => 'lightbox',
@@ -71,8 +71,8 @@ function webphoto_gallery_block_render( $attributes ) {
 		'shape'       => isset( $a['shape'] ) ? $a['shape'] : '',
 		'spacing'     => isset( $a['spacing'] ) ? $a['spacing'] : 'normal',
 		'limit'       => isset( $a['limit'] ) ? $a['limit'] : 0,
-		'title'       => isset( $a['showTitle'] ) ? $a['showTitle'] : true,
-		'description' => isset( $a['showDescription'] ) ? $a['showDescription'] : true,
+		'title'       => isset( $a['showTitle'] ) ? $a['showTitle'] : false,
+		'description' => isset( $a['showDescription'] ) ? $a['showDescription'] : false,
 		'captions'    => isset( $a['showCaptions'] ) ? $a['showCaptions'] : true,
 		'dates'       => isset( $a['showDates'] ) ? $a['showDates'] : false,
 		'link'        => isset( $a['link'] ) ? $a['link'] : 'lightbox',
@@ -201,7 +201,7 @@ function webphoto_gallery_render_album( $atts, $as_block = false ) {
 	$can_dl      = ! empty( $album['allowDownload'] );
 	// Dates only when asked for (dates="yes"), and never when the album hides them.
 	$show_dates  = ! empty( $meta['date'] ) && webphoto_gallery_bool( isset( $atts['dates'] ) ? $atts['dates'] : 'no', false );
-	$show_title  = webphoto_gallery_bool( $atts['title'] );
+	$show_title  = webphoto_gallery_bool( $atts['title'], false );
 	$show_caps   = ! empty( $meta['caption'] ) && webphoto_gallery_bool( $atts['captions'] );
 	$show_names  = ! empty( $meta['filename'] );
 
@@ -246,7 +246,7 @@ function webphoto_gallery_render_album( $atts, $as_block = false ) {
 	if ( $bits ) {
 		$head .= '<p class="webphoto-gallery__meta">' . implode( ' · ', $bits ) . '</p>';
 	}
-	if ( webphoto_gallery_bool( $atts['description'] ) && ! empty( $album['description'] ) ) {
+	if ( webphoto_gallery_bool( $atts['description'], false ) && ! empty( $album['description'] ) ) {
 		$head .= '<div class="webphoto-gallery__description">' . wpautop( esc_html( $album['description'] ) ) . '</div>';
 	}
 	if ( '' !== $head ) {
