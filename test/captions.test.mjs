@@ -197,6 +197,88 @@ async function browserTests() {
   ws.close();
 }
 
+// ---- Restoring lost captions from the Google Takeout export ----
+await repairTests();
+async function repairTests() {
+  const { ZipArchive } = await import('archiver');
+  const me = (await admin('GET', '/api/auth/me')).data.user;
+  const img = (c) => sharp({ create: { width: 64, height: 48, channels: 3, background: c } }).jpeg().toBuffer();
+  const sidecar = (title, description) => JSON.stringify({ title, description, photoTakenTime: { timestamp: '1430000000' } });
+  // An export on the "NAS": one zip, a year folder and an album holding a copy of one photo.
+  const exportDir = path.join(env.STORAGE_ROOT, 'Imports', 'Takeout');
+  fs.mkdirSync(exportDir, { recursive: true });
+  const zipFile = path.join(exportDir, 'takeout-20261201-001.zip');
+  const files = {
+    'Takeout/Google Photos/Photos from 2015/t1.jpg': await img({ r: 1, g: 2, b: 3 }),
+    'Takeout/Google Photos/Photos from 2015/t1.jpg.json': sidecar('t1.jpg', 'Lake house, 2015'),
+    'Takeout/Google Photos/Photos from 2015/t2.jpg': await img({ r: 4, g: 5, b: 6 }),
+    'Takeout/Google Photos/Photos from 2015/t2.jpg.json': sidecar('t2.jpg', 'Uncle Bob’s 60th'),
+    'Takeout/Google Photos/Photos from 2015/t3.jpg': await img({ r: 7, g: 8, b: 9 }),
+    'Takeout/Google Photos/Photos from 2015/t3.jpg.json': sidecar('t3.jpg', 'First snow'),
+    'Takeout/Google Photos/Photos from 2015/t4.jpg': await img({ r: 10, g: 11, b: 12 }),
+    'Takeout/Google Photos/Photos from 2015/t4.jpg.json': sidecar('t4.jpg', ''),
+  };
+  await new Promise((res, rej) => {
+    const out = fs.createWriteStream(zipFile); const z = new ZipArchive();
+    out.on('close', res); z.on('error', rej); z.pipe(out);
+    for (const [name, data] of Object.entries(files)) z.append(data, { name });
+    z.finalize();
+  });
+  r = await admin('POST', '/api/admin/takeout', { path: 'Imports/Takeout', ownerId: me.id });
+  ok(r.status === 200, 'repair: NAS Takeout import started');
+  for (let i = 0; i < 100 && (await admin('GET', '/api/admin/takeout')).data.job?.running; i++) await sleep(200);
+  const d = new Database(dbFile);
+  const idOf = (name) => d.prepare('SELECT id FROM photos WHERE filename = ?').get(name)?.id;
+  const [t1, t2, t3, t4] = ['t1.jpg', 't2.jpg', 't3.jpg', 't4.jpg'].map(idOf);
+  ok(t1 && t2 && t3 && t4 && await caption(t1) === 'Lake house, 2015', 'repair: import set captions from the sidecars');
+  // What the bug did: t1 and t2 wiped; t3 typed over (the old caption wasn't visible). t4 never had one.
+  d.prepare('UPDATE photos SET description = NULL WHERE id IN (?, ?)').run(t1, t2);
+  d.prepare("UPDATE photos SET description = 'Typed by hand' WHERE id = ?").run(t3);
+  d.close();
+
+  const scan = async (body) => {
+    r = await admin('POST', '/api/admin/captions/scan', body);
+    if (r.status !== 200) return r;
+    for (let i = 0; i < 100 && (r = await admin('GET', '/api/admin/captions/scan')).data.job?.running; i++) await sleep(200);
+    return r;
+  };
+  r = await scan({ path: 'Imports/Takeout', takeout: true, history: true, xmp: true });
+  const rep = r.data.job?.report;
+  ok(rep && rep.restore.length === 2 && rep.restore.every((e) => [t1, t2].includes(e.photoId)), 'repair: the check lists the two wiped captions to restore');
+  ok(rep?.restore.find((e) => e.photoId === t1)?.caption === 'Lake house, 2015', 'repair: with the caption from the export');
+  ok(rep?.differs.length === 1 && rep.differs[0].photoId === t3 && rep.differs[0].current === 'Typed by hand', 'repair: a caption typed since is listed as different, not for restoring');
+  ok(await caption(t1) === null && await caption(t3) === 'Typed by hand', 'repair: the check changes nothing');
+
+  // Between the check and the restore, someone captions t2 by hand: that must win.
+  await admin('PATCH', `/api/photos/${t2}`, { description: 'Written after the check', expectDescription: '' });
+  r = await admin('POST', '/api/admin/captions/restore', { items: rep.restore.map((e) => ({ photoId: e.photoId, caption: e.caption })) });
+  ok(r.status === 200 && r.data.restored === 1 && r.data.skipped === 1, 'repair: restore fills only photos that still have no caption');
+  ok(await caption(t1) === 'Lake house, 2015' && await caption(t2) === 'Written after the check' && await caption(t3) === 'Typed by hand' && await caption(t4) === null,
+    'repair: restored t1; left the hand-written t2 and t3 and the never-captioned t4 alone');
+  r = await scan({ path: 'Imports/Takeout', takeout: true, history: true, xmp: false });
+  ok(r.data.job?.report?.restore.length === 0, 'repair: a second check finds nothing more to restore');
+
+  // Caption history: a caption cleared through the app comes back from the history alone.
+  await admin('PATCH', `/api/photos/${t1}`, { description: '', expectDescription: 'Lake house, 2015' });
+  r = await scan({ takeout: false, history: true });
+  ok(r.data.job?.report?.restore.length === 1 && r.data.job.report.restore[0].caption === 'Lake house, 2015', 'repair: a caption cleared in the app is found in the caption history');
+  await admin('POST', '/api/admin/captions/restore', { items: [{ photoId: t1, caption: 'Lake house, 2015' }] });
+
+  // An export imported from a computer (browser): the browser sends each file's caption.
+  const fd = new FormData();
+  fd.append('meta', JSON.stringify({ ownerId: me.id, source: 'takeout-20261201-002.zip:Takeout/Google Photos/Trip/b1.jpg', name: 'b1.jpg', sidecar: { title: 'b1.jpg', description: 'Boat ride', takenAt: 1430000000000 } }));
+  fd.append('file', new Blob([await img({ r: 13, g: 14, b: 15 })]), 'b1.jpg');
+  r = await admin('POST', '/api/admin/takeout/item', fd);
+  const b1 = r.data.photoId;
+  ok(r.status === 200 && await caption(b1) === 'Boat ride', 'repair: browser-imported photo has its caption');
+  setRaw(b1, null);
+  r = await admin('POST', '/api/admin/captions/check', { items: [{ source: 'takeout-20261201-002.zip:Takeout/Google Photos/Trip/b1.jpg', description: 'Boat ride' }] });
+  ok(r.data.report?.restore.length === 1 && r.data.report.restore[0].photoId === b1, 'repair: browser export check finds the wiped caption');
+  r = await admin('POST', '/api/admin/captions/check', { items: [{ source: 'Downloads/Takeout 2/Google Photos/Trip/b1.jpg', description: 'Boat ride' }] });
+  ok(r.data.report?.restore.length === 1 && r.data.report.restore[0].photoId === b1, 'repair: matched by its place in the export even when re-picked as a folder');
+  ok(await caption(b1) === null, 'repair: checking from the browser changes nothing');
+}
+
 if (fails) console.log(`\n${fails} failed\n--- server log ---\n${serverLog.slice(-3000)}`);
 else console.log('\nAll caption tests passed');
 process.exit(fails ? 1 : 0);

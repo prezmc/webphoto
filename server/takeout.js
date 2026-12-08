@@ -145,35 +145,11 @@ async function run(j, absRoot, tzOffset) {
   if (!owner) throw new Error('Unknown user');
   try { await fsp.access(absRoot); } catch { throw new Error(`Folder not found on the share: ${j.path}`); }
 
-  const zipFiles = [];
-  for await (const abs of walkFiles(absRoot, path.join(storageRoot, 'originals'))) if (/\.zip$/i.test(abs)) zipFiles.push(abs);
-  zipFiles.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   const zips = [];
   try {
-    for (const f of zipFiles) {
-      try { zips.push({ name: path.relative(storageRoot, f).split(path.sep).join('/'), zip: await openZip(f) }); } catch (e) { pushError(j, path.basename(f), `Not a readable zip: ${e.message}`); }
-    }
-    j.zips = zips.length;
-
-    // Pass 1: sidecars, album descriptions, and the list of media files per folder.
-    const folders = new Map(); // dir → { sidecars: [], meta, media: [] }
-    const folder = (d) => folders.get(d) || folders.set(d, { sidecars: [], meta: null, media: [] }).get(d);
-    for await (const f of allFiles(absRoot, storageRoot, zips)) {
-      if (j.cancelled) return;
-      const ext = path.extname(f.name).toLowerCase();
-      if (ext === '.json') {
-        if (f.size > 1e6) continue;
-        let data;
-        try { data = JSON.parse((f.zip ? await readEntry(f.zip, f.entry) : await fsp.readFile(f.abs)).toString('utf8')); } catch { continue; }
-        if (isAlbumMeta(f.name, data)) { folder(f.dir).meta = data; continue; }
-        const sc = parseSidecar(data);
-        if (sc) { folder(f.dir).sidecars.push({ name: f.name, data: sc }); j.sidecars++; }
-      } else if (ALL_EXT.has(ext)) {
-        folder(f.dir).media.push({ ...f, zip: undefined, entry: undefined, zipRef: f.zip ? { zip: f.zip, entry: f.entry } : null });
-        j.media++;
-      }
-      j.current = f.source;
-    }
+    await openZips(j, absRoot, storageRoot, zips);
+    const folders = await readFolders(j, absRoot, storageRoot, zips);
+    if (!folders) return;
     const plan = planImport(folders, { includeEdited: j.includeEdited, includeLiveVideos: j.includeLiveVideos });
     j.albumsFound = new Set(plan.filter((m) => m.album).map((m) => m.album.title)).size;
 
@@ -208,6 +184,63 @@ async function run(j, absRoot, tzOffset) {
         if (tmp) await fsp.unlink(tmp).catch(() => {});
       }
     }
+  } finally {
+    for (const z of zips) try { z.zip.close(); } catch {}
+  }
+}
+
+/** Open every .zip under the export folder (into zips, so the caller can close them). */
+async function openZips(j, absRoot, storageRoot, zips) {
+  const zipFiles = [];
+  for await (const abs of walkFiles(absRoot, path.join(storageRoot, 'originals'))) if (/\.zip$/i.test(abs)) zipFiles.push(abs);
+  zipFiles.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  for (const f of zipFiles) {
+    try { zips.push({ name: path.relative(storageRoot, f).split(path.sep).join('/'), zip: await openZip(f) }); } catch (e) { pushError(j, path.basename(f), `Not a readable zip: ${e.message}`); }
+  }
+  j.zips = zips.length;
+}
+
+/** Pass 1: sidecars, album descriptions, and the list of media files per folder (null if cancelled). */
+async function readFolders(j, absRoot, storageRoot, zips) {
+  const folders = new Map(); // dir → { sidecars: [], meta, media: [] }
+  const folder = (d) => folders.get(d) || folders.set(d, { sidecars: [], meta: null, media: [] }).get(d);
+  for await (const f of allFiles(absRoot, storageRoot, zips)) {
+    if (j.cancelled) return null;
+    const ext = path.extname(f.name).toLowerCase();
+    if (ext === '.json') {
+      if (f.size > 1e6) continue;
+      let data;
+      try { data = JSON.parse((f.zip ? await readEntry(f.zip, f.entry) : await fsp.readFile(f.abs)).toString('utf8')); } catch { continue; }
+      if (isAlbumMeta(f.name, data)) { folder(f.dir).meta = data; continue; }
+      const sc = parseSidecar(data);
+      if (sc) { folder(f.dir).sidecars.push({ name: f.name, data: sc }); j.sidecars++; }
+    } else if (ALL_EXT.has(ext)) {
+      folder(f.dir).media.push({ ...f, zip: undefined, entry: undefined, zipRef: f.zip ? { zip: f.zip, entry: f.entry } : null });
+      j.media++;
+    }
+    j.current = f.source;
+  }
+  return folders;
+}
+
+/**
+ * Read an export on the share again and list each file's Google caption, keyed the way
+ * the import remembered the file (takeout_files.source). Nothing is imported or changed.
+ * progress: an object whose counters (zips, sidecars, media, current) are updated as it reads.
+ */
+export async function takeoutCaptions(relPath, progress = {}) {
+  const storageRoot = resolveSafe('.');
+  const absRoot = resolveSafe(relPath || '.');
+  try { await fsp.access(absRoot); } catch { throw Object.assign(new Error(`Folder not found on the share: ${relPath || '/'}`), { status: 400 }); }
+  const j = Object.assign(progress, { zips: 0, sidecars: 0, media: 0, errors: [], cancelled: false });
+  const zips = [];
+  try {
+    await openZips(j, absRoot, storageRoot, zips);
+    const folders = await readFolders(j, absRoot, storageRoot, zips);
+    if (!folders) return [];
+    return planImport(folders, { includeEdited: true, includeLiveVideos: true })
+      .filter((m) => !m.skip && m.sidecar?.description)
+      .map((m) => ({ source: m.source, description: m.sidecar.description }));
   } finally {
     for (const z of zips) try { z.zip.close(); } catch {}
   }

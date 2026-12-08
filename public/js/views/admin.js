@@ -1,6 +1,7 @@
 import { h, icon, toast, toastError, openModal, confirmDialog, bytes, relTime, realDate, plural, switchEl } from '../ui.js';
 import { get, post, patch, put, del } from '../api.js';
-import { computerImport, computerImportOptions } from '../components/takeout-upload.js';
+import { computerImport, computerImportOptions, readExport } from '../components/takeout-upload.js';
+import { planImport } from '../takeout-plan.js';
 import { watchNasImport, onImportChange } from '../import-tracker.js';
 import { THEMES } from '../themes.js';
 import { themePreview } from './settings.js';
@@ -184,6 +185,7 @@ export async function adminView(ctx) {
     body.replaceChildren(h('div.stack', { style: { gap: '18px' } },
       await takeoutCard(users),
       await recentImportsCard(),
+      await captionRepairCard(),
       h('section.card.stack',
         h('div.row', icon('folder'), h('h3.grow', 'Import existing photos from the NAS')),
         h('p.muted', { style: { margin: 0 } }, 'Index photos that are already on the share without moving or copying them. Files stay where they are; deleting them in WebPhoto only removes them from the library.'),
@@ -272,6 +274,133 @@ export async function adminView(ctx) {
     });
     drawPanels();
     return card;
+  }
+
+  /**
+   * Put back captions that were lost: check first (nothing changes), then restore. Only photos
+   * with no caption now get one; photos whose caption now differs are listed, never changed.
+   */
+  async function captionRepairCard() {
+    const n = (x) => (x || 0).toLocaleString();
+    const [{ job }, runs] = await Promise.all([get('/api/admin/captions/scan'), get('/api/admin/imports').then((r) => r.runs).catch(() => [])]);
+    const lastNas = runs.find((r) => r.kind === 'nas')?.label;
+    const pathIn = h('input.input', { placeholder: 'e.g. Imports/Takeout  (the folder you imported from)', value: lastNas && lastNas !== '/' ? lastNas : '' });
+    const opts = { history: true, xmp: true };
+    let where = runs.some((r) => r.kind === 'nas') || !runs.length ? 'nas' : 'computer';
+    const result = h('div.stack');
+    const folderIn = h('input', { type: 'file', webkitdirectory: '', multiple: true, class: 'hidden' });
+    const zipIn = h('input', { type: 'file', accept: '.zip,application/zip', multiple: true, class: 'hidden' });
+    let scanTimer = null;
+    ctx.onCleanup(() => clearInterval(scanTimer));
+    const busy = (text) => result.replaceChildren(h('div.row', h('div.spinner', { style: { width: '14px', height: '14px' } }), h('span', text)));
+
+    function drawReport(rep) {
+      const when = (t) => (t ? new Date(t).toISOString().slice(0, 10) : ''); // taken times are wall-clock, kept as UTC
+      const restoreRows = rep.restore.slice(0, 300).map((e) => h('tr',
+        h('td', h('img', { src: `/api/photos/${e.photoId}/img/thumb`, alt: '', loading: 'lazy', style: { width: '48px', height: '48px', objectFit: 'cover', borderRadius: '4px' } })),
+        h('td.small', h('div', e.filename || e.photoId), h('div.muted', when(e.takenAt))),
+        h('td', e.caption, e.alternatives?.length ? h('div.muted.small', `Also in the export: ${e.alternatives.join(' / ')}`) : null),
+        h('td.small.muted', e.from)));
+      const differRows = rep.differs.slice(0, 300).map((e) => h('tr',
+        h('td', h('img', { src: `/api/photos/${e.photoId}/img/thumb`, alt: '', loading: 'lazy', style: { width: '48px', height: '48px', objectFit: 'cover', borderRadius: '4px' } })),
+        h('td.small', e.filename || e.photoId),
+        h('td', h('div', h('span.muted.small', 'Now: '), e.current), h('div', h('span.muted.small', `${e.from}: `), e.caption))));
+      const restoreBtn = h('button.btn.primary', { disabled: !rep.restore.length, onClick: async () => {
+        if (!(await confirmDialog({ title: `Restore ${plural(rep.restore.length, 'caption')}?`,
+          message: 'Each one goes back on a photo that has no caption right now. Photos that have a caption (even a different one) are not touched. Every change is kept in the caption history.',
+          confirmLabel: 'Restore captions' }))) return;
+        restoreBtn.disabled = true;
+        let restored = 0, skipped = 0;
+        try {
+          for (let i = 0; i < rep.restore.length; i += 1000) {
+            const r = await post('/api/admin/captions/restore', { items: rep.restore.slice(i, i + 1000).map((e) => ({ photoId: e.photoId, caption: e.caption })) });
+            restored += r.restored; skipped += r.skipped;
+          }
+          toast(`${plural(restored, 'caption')} restored${skipped ? ` · ${n(skipped)} skipped (captioned since the check)` : ''}`);
+          result.prepend(h('p', h('b', `Done: ${plural(restored, 'caption')} restored.`), skipped ? ` ${n(skipped)} skipped because they have a caption now.` : ''));
+        } catch (e) { toastError(e); restoreBtn.disabled = false; }
+      } }, icon('check'), rep.restore.length ? `Restore ${plural(rep.restore.length, 'caption')}` : 'Nothing to restore');
+      result.replaceChildren(
+        h('div.kv',
+          h('span.k', 'Can be restored'), h('span', h('b', plural(rep.restore.length, 'photo')), rep.restore.length === 1 ? ' has no caption now; the source has one' : ' have no caption now; the source has one'),
+          h('span.k', 'Already right'), h('span', `${plural(rep.same, 'photo')} already ${rep.same === 1 ? 'has' : 'have'} the same caption as the source`),
+          h('span.k', 'Different now'), h('span', `${plural(rep.differs.length, 'photo')} now ${rep.differs.length === 1 ? 'has' : 'have'} a different caption: listed below, not changed`),
+          rep.unmatched ? h('span.k', 'Not matched') : null, rep.unmatched ? h('span', `${n(rep.unmatched)} captions in the export belong to files that weren’t found in the import records (not imported, or deleted)`) : null),
+        rep.restore.length ? h('details', { open: true }, h('summary', `Captions that would be restored${rep.restore.length > 300 ? ' (first 300)' : ''}`),
+          h('div', { style: { maxHeight: '420px', overflow: 'auto' } }, h('table.tbl', h('tbody', restoreRows)))) : null,
+        rep.differs.length ? h('details', h('summary', `Photos whose caption is different now${rep.differs.length > 300 ? ' (first 300)' : ''}: check these by hand`),
+          h('p.muted.small', 'Someone may have typed a new caption over the old one (the old one wasn’t visible in the Info panel). Search for the file name and fix the caption by hand if the old one should come back.'),
+          h('div', { style: { maxHeight: '420px', overflow: 'auto' } }, h('table.tbl', h('tbody', differRows)))) : null,
+        h('div', restoreBtn));
+    }
+
+    const drawJob = (j) => {
+      if (!j) return result.replaceChildren();
+      if (j.running) {
+        const p = j.progress || {};
+        return busy(j.phase === 'takeout' ? `Reading the export… ${n(p.media)} files, ${n(p.sidecars)} Google details${p.zips ? ` in ${plural(p.zips, 'zip')}` : ''}`
+          : j.phase === 'xmp' ? `Checking .xmp files… ${n(p.xmpDone)} of ${n(p.xmpTotal)}` : 'Checking…');
+      }
+      if (j.error) return result.replaceChildren(h('p.muted', `The check stopped: ${j.error}`));
+      if (j.report) drawReport(j.report);
+    };
+    const poll = () => {
+      clearInterval(scanTimer);
+      scanTimer = setInterval(async () => { try { const r = await get('/api/admin/captions/scan'); drawJob(r.job); if (!r.job?.running) clearInterval(scanTimer); } catch {} }, 1500);
+    };
+    async function checkNas(takeout) {
+      try {
+        const r = await post('/api/admin/captions/scan', { path: pathIn.value.trim(), takeout, history: opts.history, xmp: takeout ? opts.xmp : false });
+        drawJob(r.job); poll();
+      } catch (e) { toastError(e); }
+    }
+    async function checkComputer(files) {
+      busy('Reading the export…');
+      try {
+        const line = result.querySelector('span');
+        const r = await readExport(files, (p) => { line.textContent = p.phase === 'listing' ? `Reading the export… ${n(p.media)} files` : `Reading Google’s details… ${n(p.done)} of ${n(p.total)}`; });
+        const items = planImport(r.folders, { includeEdited: true, includeLiveVideos: true })
+          .filter((m) => !m.skip && m.sidecar?.description).map((m) => ({ source: m.source, description: m.sidecar.description }));
+        line.textContent = `Matching ${n(items.length)} captions…`;
+        const all = { restore: [], differs: [], same: 0, unmatched: 0 };
+        const seen = new Set();
+        for (let i = 0; i === 0 || i < items.length; i += 2000) {
+          const { report } = await post('/api/admin/captions/check', { items: items.slice(i, i + 2000), history: i === 0 && opts.history });
+          for (const k of ['restore', 'differs']) for (const e of report[k]) if (!seen.has(e.photoId)) { seen.add(e.photoId); all[k].push(e); }
+          all.same += report.same; all.unmatched += report.unmatched;
+        }
+        drawReport(all);
+      } catch (e) { result.replaceChildren(h('p.muted', `Couldn’t read the export: ${e.message}`)); }
+    }
+    folderIn.addEventListener('change', () => { if (folderIn.files.length) checkComputer([...folderIn.files]); folderIn.value = ''; });
+    zipIn.addEventListener('change', () => { if (zipIn.files.length) checkComputer([...zipIn.files]); zipIn.value = ''; });
+
+    const panels = h('div');
+    const nasPanel = h('div.stack',
+      h('div.field', h('label', 'Folder with the Takeout files on the share'), pathIn),
+      h('div.row', h('div.grow', h('b', 'Also check .xmp files beside the originals'), h('div.muted.small', 'Captions another app (or WebPhoto, before it rewrote them) saved next to each photo.')),
+        switchEl(opts.xmp, (v) => { opts.xmp = v; })),
+      h('div.row', { style: { gap: '8px', flexWrap: 'wrap' } },
+        h('button.btn.primary', { onClick: () => checkNas(true) }, icon('search'), 'Check (changes nothing)'),
+        h('button.btn', { onClick: () => checkNas(false) }, 'Check caption history only')));
+    const computerPanel = h('div.stack',
+      h('p.muted.small', { style: { margin: 0 } }, 'Pick the same Takeout export you imported from: the folder, or all the zip parts. It is read here; only the captions are sent.'),
+      h('div.row', { style: { flexWrap: 'wrap', gap: '8px' } },
+        h('button.btn.primary', { onClick: () => folderIn.click() }, icon('folder'), 'Choose folder…'),
+        h('button.btn', { onClick: () => zipIn.click() }, icon('file'), 'Choose .zip files…')));
+    const seg = h('div.seg', [['nas', 'Export on the NAS'], ['computer', 'Export on this computer']].map(([k, l]) =>
+      h('button', { class: where === k ? 'on' : '', onClick: (e) => { where = k; for (const b of seg.children) b.classList.toggle('on', b === e.currentTarget); drawPanels(); } }, l)));
+    const drawPanels = () => panels.replaceChildren(where === 'nas' ? nasPanel : computerPanel);
+    drawPanels();
+    drawJob(job);
+    if (job?.running) poll();
+    return h('section.card.stack', { id: 'restore-captions' },
+      h('div.row', icon('refresh'), h('h3.grow', 'Restore lost captions')),
+      h('p.muted', { style: { margin: 0 } }, 'Brings back captions from your Google Takeout export (and from the caption history) on photos that have lost theirs. First it checks and shows what it would do; nothing changes until you press Restore. Only photos with no caption now get one back.'),
+      h('div.field', h('label', 'Where is the export you imported from?'), seg),
+      h('div.row', h('div.grow', h('b', 'Include captions cleared in WebPhoto'), h('div.muted.small', 'From the caption history (kept from this version on).')),
+        switchEl(opts.history, (v) => { opts.history = v; })),
+      panels, folderIn, zipIn, result);
   }
 
   /** Every Google Photos import, from either place, with how it ended. */

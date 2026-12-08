@@ -20,7 +20,7 @@ function normaliseDir(dir) {
 }
 
 /** Read the export into folders → { sidecars, meta, media } (media items carry how to get their bytes). */
-async function readExport(picked, onProgress) {
+export async function readExport(picked, onProgress) {
   const folders = new Map();
   const folder = (d) => folders.get(d) || folders.set(d, { sidecars: [], meta: null, media: [] }).get(d);
   const jsons = []; // { dir, name, read() }

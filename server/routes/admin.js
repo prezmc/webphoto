@@ -10,6 +10,7 @@ import { cacheStats, clearCache } from '../cache.js';
 import { prewarmStats, restartPrewarm } from '../prewarm.js';
 import { startTakeout, takeoutStatus, cancelTakeout, importItem, takeoutDone, libraryHas, isHash } from '../takeout.js';
 import { createRun, updateRun, listRuns, getRun, cleanStats } from '../import-runs.js';
+import { startRepairScan, repairStatus, newReport, finishReport, addTakeoutItems, addHistory, restoreCaptions } from '../caption-repair.js';
 import { isTheme, defaultTheme } from '../themes.js';
 import multer from 'multer';
 import path from 'node:path';
@@ -256,6 +257,33 @@ r.post('/takeout/item', requireWritable, takeoutUpload.single('file'), async (re
   } finally {
     if (req.file) fsp.unlink(req.file.path).catch(() => {});
   }
+});
+
+// ---- Restore lost captions: check first (changes nothing), then restore what the admin picks ----
+r.get('/captions/scan', (_req, res) => res.json({ job: repairStatus() }));
+r.post('/captions/scan', (req, res) => {
+  const b = req.body || {};
+  try {
+    const job = startRepairScan({ path: String(b.path || '').trim(), takeout: !!b.takeout, history: b.history !== false, xmp: !!b.xmp });
+    audit(req, 'captions_checked', b.takeout ? String(b.path || '/') : null);
+    res.json({ job });
+  } catch (e) { throw httpError(e.status || 400, e.message); }
+});
+// An export picked in the browser: it sends each file's Google caption, keyed like its import.
+r.post('/captions/check', (req, res) => {
+  const items = (Array.isArray(req.body?.items) ? req.body.items.slice(0, 20000) : [])
+    .filter((i) => i && typeof i.source === 'string' && typeof i.description === 'string')
+    .map((i) => ({ source: uploadSource(i.source), description: i.description }));
+  const rep = newReport();
+  if (req.body?.history) addHistory(rep);
+  addTakeoutItems(rep, items);
+  res.json({ report: finishReport(rep) });
+});
+r.post('/captions/restore', (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 100000) : [];
+  const out = restoreCaptions(items, req.user.id);
+  audit(req, 'captions_restored', `${out.restored} restored, ${out.skipped} skipped`);
+  res.json(out);
 });
 
 // ---- Import history: NAS jobs record themselves; browser imports report in as they go ----
