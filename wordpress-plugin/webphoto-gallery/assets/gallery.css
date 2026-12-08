@@ -1,4 +1,4 @@
-.webphoto-gallery { margin: 0 0 1.5em; }
+.webphoto-gallery { --webphoto-gap: 6px; --webphoto-shape: 1 / 1; margin: 0 0 1.5em; box-sizing: border-box; }
 .webphoto-gallery__head { margin-bottom: .75em; }
 .webphoto-gallery__title { margin: 0 0 .2em; }
 .webphoto-gallery__title a { text-decoration: none; color: inherit; }
@@ -7,15 +7,55 @@
 .webphoto-gallery__description p { margin: 0 0 .5em; }
 
 .webphoto-gallery__grid {
-	--webphoto-gap: 6px;
 	list-style: none; margin: 0; padding: 0;
 	display: grid; gap: var(--webphoto-gap);
 	grid-template-columns: repeat(var(--webphoto-columns, 4), minmax(0, 1fr));
 }
 .webphoto-gallery__item { position: relative; margin: 0; padding: 0; overflow: hidden; border-radius: 4px; background: rgba(127, 127, 127, .15); }
 .webphoto-gallery__item img { display: block; width: 100%; height: auto; margin: 0; }
-.webphoto-gallery--grid .webphoto-gallery__item { aspect-ratio: 1 / 1; }
-.webphoto-gallery--grid .webphoto-gallery__item img { height: 100%; object-fit: cover; }
+/* Tiles cut to one shape: grid, featured (mosaic) and slideshow. */
+.webphoto-gallery--grid .webphoto-gallery__item,
+.webphoto-gallery--mosaic .webphoto-gallery__item,
+.webphoto-gallery--slideshow .webphoto-gallery__item { aspect-ratio: var(--webphoto-shape); }
+.webphoto-gallery--grid .webphoto-gallery__item img,
+.webphoto-gallery--mosaic .webphoto-gallery__item img,
+.webphoto-gallery--slideshow .webphoto-gallery__item img { height: 100%; object-fit: cover; }
+
+/* Featured: the first photo is big, the rest sit beside and below it. */
+.webphoto-gallery--mosaic .webphoto-gallery__item:first-child { grid-column: span 2; grid-row: span 2; aspect-ratio: auto; }
+.webphoto-gallery--mosaic .webphoto-gallery__item:first-child img { position: absolute; inset: 0; }
+
+/* Slideshow: swipe or scroll sideways, one "page" at a time; arrows are added by gallery.js. */
+.webphoto-gallery--slideshow { --webphoto-per-view: var(--webphoto-columns, 1); --webphoto-shape: 3 / 2; }
+.webphoto-gallery__stage { position: relative; }
+.webphoto-gallery--slideshow .webphoto-gallery__grid {
+	display: flex; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-behavior: smooth;
+	scrollbar-width: none;
+}
+.webphoto-gallery--slideshow .webphoto-gallery__grid::-webkit-scrollbar { display: none; }
+.webphoto-gallery--slideshow .webphoto-gallery__item { flex: 0 0 calc((100% - (var(--webphoto-per-view) - 1) * var(--webphoto-gap)) / var(--webphoto-per-view)); scroll-snap-align: start; }
+.webphoto-gallery--slideshow .webphoto-gallery__grid:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+.webphoto-gallery__nav {
+	position: absolute; top: 50%; z-index: 1; width: 40px; height: 40px; margin: -20px 0 0; padding: 0; border: 0; border-radius: 50%;
+	background: rgba(0, 0, 0, .55); color: #fff; font: 26px/38px sans-serif; text-align: center; cursor: pointer;
+}
+.webphoto-gallery__nav:hover, .webphoto-gallery__nav:focus-visible { background: rgba(0, 0, 0, .8); }
+.webphoto-gallery__nav[disabled] { opacity: 0; pointer-events: none; }
+.webphoto-gallery__nav--prev { left: 8px; }
+.webphoto-gallery__nav--next { right: 8px; }
+
+/* Alignment. Left and right let the text flow around the photos. */
+/* Block themes float aligned items at the edge of the whole page area; keep ours inside the text column. */
+.webphoto-gallery--align-left, .webphoto-gallery--align-right {
+	--webphoto-text: min(100%, var(--wp--style--global--content-size, 100%));
+	--webphoto-edge: max(0px, calc((100% - var(--wp--style--global--content-size, 100%)) / 2));
+	width: calc(var(--webphoto-text) * .5); max-width: calc(var(--webphoto-text) * .6);
+}
+.webphoto-gallery--align-left.webphoto-gallery--sized, .webphoto-gallery--align-right.webphoto-gallery--sized { width: calc(var(--webphoto-columns, 4) * var(--webphoto-tile) + (var(--webphoto-columns, 4) - 1) * var(--webphoto-gap)); }
+.webphoto-gallery.webphoto-gallery--align-left.webphoto-gallery--align-left { float: left; clear: left; margin: .3em 1.5em 1em var(--webphoto-edge); }
+.webphoto-gallery.webphoto-gallery--align-right.webphoto-gallery--align-right { float: right; clear: right; margin: .3em var(--webphoto-edge) 1em 1.5em; }
+.webphoto-gallery--align-center { margin-left: auto; margin-right: auto; text-align: center; }
+.webphoto-gallery--align-center .webphoto-gallery__grid { margin-left: auto; margin-right: auto; text-align: left; }
 .webphoto-gallery__link { display: block; height: 100%; }
 .webphoto-gallery__link img { transition: transform .25s ease; }
 .webphoto-gallery__link:hover img, .webphoto-gallery__link:focus-visible img { transform: scale(1.03); }
@@ -43,6 +83,10 @@
 }
 .webphoto-gallery__more { margin: .75em 0 0; }
 
+@media (max-width: 600px) {
+	.webphoto-gallery.webphoto-gallery--align-left.webphoto-gallery--align-left, .webphoto-gallery.webphoto-gallery--align-right.webphoto-gallery--align-right { float: none; width: auto; max-width: none; margin: 0 0 1.5em; }
+	.webphoto-gallery--slideshow { --webphoto-per-view: 1; }
+}
 @media (max-width: 782px) {
 	.webphoto-gallery__grid { grid-template-columns: repeat(min(var(--webphoto-columns, 4), 3), minmax(0, 1fr)); }
 	.webphoto-gallery--masonry .webphoto-gallery__grid { columns: min(var(--webphoto-columns, 4), 2); }
@@ -97,3 +141,11 @@
 	.webphoto-lb__bar { padding: .6em 4em 1em; }
 }
 html.webphoto-lb-open { overflow: hidden; }
+
+/* Block editor: WordPress floats the block's own box, so size that box and let the preview fill it. */
+.wp-block[data-type="webphoto/gallery"].alignleft, .wp-block[data-type="webphoto/gallery"].alignright { width: 50%; max-width: 60%; }
+.wp-block[data-type="webphoto/gallery"].alignleft:has(.webphoto-gallery--sized), .wp-block[data-type="webphoto/gallery"].alignright:has(.webphoto-gallery--sized) { width: fit-content; }
+.wp-block[data-type="webphoto/gallery"] .webphoto-gallery.webphoto-gallery--align-left.webphoto-gallery--align-left,
+.wp-block[data-type="webphoto/gallery"] .webphoto-gallery.webphoto-gallery--align-right.webphoto-gallery--align-right { float: none; margin: 0; max-width: 100%; }
+.wp-block[data-type="webphoto/gallery"] .webphoto-gallery--align-left:not(.webphoto-gallery--sized),
+.wp-block[data-type="webphoto/gallery"] .webphoto-gallery--align-right:not(.webphoto-gallery--sized) { width: auto; }

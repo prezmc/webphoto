@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       WebPhoto Gallery
  * Description:       Show public and link-shared WebPhoto albums on your site as a photo grid with a lightbox. Shortcodes [webphoto] and [webphoto_galleries], and a block.
- * Version:           1.5.0
+ * Version:           1.6.0
  * Requires at least: 6.1
  * Requires PHP:      7.4
  * Author:            WebPhoto
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WEBPHOTO_GALLERY_VERSION', '1.5.0' );
+define( 'WEBPHOTO_GALLERY_VERSION', '1.6.0' );
 define( 'WEBPHOTO_GALLERY_FILE', __FILE__ );
 define( 'WEBPHOTO_GALLERY_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WEBPHOTO_GALLERY_URL', plugin_dir_url( __FILE__ ) );
@@ -116,10 +116,36 @@ function webphoto_gallery_picker_strings() {
 		'sortCount'        => __( 'Most photos', 'webphoto-gallery' ),
 		'sortNewest'       => __( 'Newest first', 'webphoto-gallery' ),
 		'sortAlbumOrder'   => __( 'Album order', 'webphoto-gallery' ),
+		'layoutAlign'      => __( 'Layout & alignment', 'webphoto-gallery' ),
+		'layout'           => __( 'Layout', 'webphoto-gallery' ),
+		'layoutGrid'       => __( 'Grid', 'webphoto-gallery' ),
+		'layoutMosaic'     => __( 'Featured (one big photo)', 'webphoto-gallery' ),
+		'layoutSlideshow'  => __( 'Slideshow', 'webphoto-gallery' ),
+		'layoutMasonry'    => __( 'Whole photos (masonry)', 'webphoto-gallery' ),
+		'alignment'        => __( 'Alignment', 'webphoto-gallery' ),
+		'alignNone'        => __( 'None', 'webphoto-gallery' ),
+		'alignLeft'        => __( 'Left, text wraps around', 'webphoto-gallery' ),
+		'alignCenter'      => __( 'Center', 'webphoto-gallery' ),
+		'alignRight'       => __( 'Right, text wraps around', 'webphoto-gallery' ),
+		'alignWide'        => __( 'Wide', 'webphoto-gallery' ),
+		'alignFull'        => __( 'Full width', 'webphoto-gallery' ),
+		'columns'          => __( 'Columns', 'webphoto-gallery' ),
+		'perView'          => __( 'Photos at a time', 'webphoto-gallery' ),
+		'photoShape'       => __( 'Photo shape', 'webphoto-gallery' ),
+		'shapeDefault'     => __( 'Default', 'webphoto-gallery' ),
+		'shapeSquare'      => __( 'Square', 'webphoto-gallery' ),
+		'shapeLandscape'   => __( 'Landscape (3:2)', 'webphoto-gallery' ),
+		'shapePortrait'    => __( 'Portrait (2:3)', 'webphoto-gallery' ),
+		'shapeWide'        => __( 'Widescreen (16:9)', 'webphoto-gallery' ),
+		'spacing'          => __( 'Space between photos', 'webphoto-gallery' ),
+		'spacingNone'      => __( 'None', 'webphoto-gallery' ),
+		'spacingSmall'     => __( 'Small', 'webphoto-gallery' ),
+		'spacingNormal'    => __( 'Normal', 'webphoto-gallery' ),
+		'spacingLarge'     => __( 'Large', 'webphoto-gallery' ),
 		'photoSize'        => __( 'Photo size', 'webphoto-gallery' ),
-		'sizeSmall'        => __( 'Small photos', 'webphoto-gallery' ),
-		'sizeMedium'       => __( 'Medium photos', 'webphoto-gallery' ),
-		'sizeLarge'        => __( 'Large photos', 'webphoto-gallery' ),
+		'sizeSmall'        => __( 'Small', 'webphoto-gallery' ),
+		'sizeMedium'       => __( 'Medium', 'webphoto-gallery' ),
+		'sizeLarge'        => __( 'Large', 'webphoto-gallery' ),
 		'sizeFull'         => __( 'Fill the width', 'webphoto-gallery' ),
 		'sortOldest'       => __( 'Oldest first', 'webphoto-gallery' ),
 		/* translators: %1$s: number of photos */

@@ -21,6 +21,7 @@ function webphoto_gallery_media_button( $editor_id ) {
 		array(
 			'css'     => add_query_arg( 'ver', WEBPHOTO_GALLERY_VERSION, WEBPHOTO_GALLERY_URL . 'assets/gallery.css' ),
 			'loading' => __( 'Loading photos from WebPhoto…', 'webphoto-gallery' ),
+			'wide'    => current_theme_supports( 'align-wide' ) || ( function_exists( 'wp_is_block_theme' ) && wp_is_block_theme() ),
 			'failed'  => __( 'Couldn’t load the preview. The gallery will still show on your site if WebPhoto is reachable.', 'webphoto-gallery' ),
 		)
 	);

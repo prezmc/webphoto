@@ -15,7 +15,9 @@
 		"order": { "type": "string", "enum": [ "album", "oldest", "newest" ], "default": "album" },
 		"columns": { "type": "number", "default": 4 },
 		"size": { "type": "string", "enum": [ "small", "medium", "large", "full" ], "default": "full" },
-		"layout": { "type": "string", "enum": [ "grid", "masonry" ], "default": "grid" },
+		"layout": { "type": "string", "enum": [ "grid", "masonry", "mosaic", "slideshow" ], "default": "grid" },
+		"shape": { "type": "string", "enum": [ "", "square", "landscape", "portrait", "wide" ], "default": "" },
+		"spacing": { "type": "string", "enum": [ "none", "small", "normal", "large" ], "default": "normal" },
 		"limit": { "type": "number", "default": 0 },
 		"showTitle": { "type": "boolean", "default": true },
 		"showDescription": { "type": "boolean", "default": true },
@@ -24,7 +26,7 @@
 	},
 	"supports": {
 		"html": false,
-		"align": [ "wide", "full" ],
+		"align": [ "left", "center", "right", "wide", "full" ],
 		"spacing": { "margin": true }
 	},
 	"editorScript": "file:./index.js",

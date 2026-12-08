@@ -122,7 +122,33 @@
 				el(
 					c.PanelBody,
 					{ title: __( 'Layout', 'webphoto-gallery' ) },
-					el( c.RangeControl, { label: __( 'Columns', 'webphoto-gallery' ), min: 1, max: 8, value: a.columns, onChange: set( 'columns' ), __nextHasNoMarginBottom: true } ),
+					el( c.SelectControl, {
+						label: __( 'Layout', 'webphoto-gallery' ),
+						value: a.layout,
+						options: [
+							{ label: __( 'Grid', 'webphoto-gallery' ), value: 'grid' },
+							{ label: __( 'Featured (one big photo)', 'webphoto-gallery' ), value: 'mosaic' },
+							{ label: __( 'Slideshow', 'webphoto-gallery' ), value: 'slideshow' },
+							{ label: __( 'Whole photos (masonry)', 'webphoto-gallery' ), value: 'masonry' },
+						],
+						onChange: function ( v ) {
+							var o = { layout: v };
+							if ( v === 'slideshow' && a.layout !== 'slideshow' ) o.columns = 1;
+							if ( v === 'mosaic' && a.columns < 3 ) o.columns = 3;
+							if ( v !== 'slideshow' && a.layout === 'slideshow' && a.columns === 1 ) o.columns = 4;
+							props.setAttributes( o );
+						},
+						help: __( 'Use the alignment buttons in the toolbar to place it left, center or right, with text flowing around it.', 'webphoto-gallery' ),
+						__nextHasNoMarginBottom: true,
+					} ),
+					el( c.RangeControl, {
+						label: a.layout === 'slideshow' ? __( 'Photos at a time', 'webphoto-gallery' ) : __( 'Columns', 'webphoto-gallery' ),
+						min: a.layout === 'mosaic' ? 3 : 1,
+						max: a.layout === 'slideshow' ? 4 : 8,
+						value: a.columns,
+						onChange: set( 'columns' ),
+						__nextHasNoMarginBottom: true,
+					} ),
 					el( c.SelectControl, {
 						label: __( 'Photo size', 'webphoto-gallery' ),
 						value: a.size || 'full',
@@ -131,14 +157,31 @@
 						help: __( 'How big each photo appears. Bigger sizes load sharper images.', 'webphoto-gallery' ),
 						__nextHasNoMarginBottom: true,
 					} ),
+					a.layout === 'masonry'
+						? null
+						: el( c.SelectControl, {
+								label: __( 'Photo shape', 'webphoto-gallery' ),
+								value: a.shape || '',
+								options: [
+									{ label: a.layout === 'slideshow' ? __( 'Landscape (default)', 'webphoto-gallery' ) : __( 'Square (default)', 'webphoto-gallery' ), value: '' },
+									{ label: __( 'Square', 'webphoto-gallery' ), value: 'square' },
+									{ label: __( 'Landscape (3:2)', 'webphoto-gallery' ), value: 'landscape' },
+									{ label: __( 'Portrait (2:3)', 'webphoto-gallery' ), value: 'portrait' },
+									{ label: __( 'Widescreen (16:9)', 'webphoto-gallery' ), value: 'wide' },
+								],
+								onChange: set( 'shape' ),
+								__nextHasNoMarginBottom: true,
+						  } ),
 					el( c.SelectControl, {
-						label: __( 'Style', 'webphoto-gallery' ),
-						value: a.layout,
+						label: __( 'Space between photos', 'webphoto-gallery' ),
+						value: a.spacing || 'normal',
 						options: [
-							{ label: __( 'Square tiles', 'webphoto-gallery' ), value: 'grid' },
-							{ label: __( 'Whole photos (masonry)', 'webphoto-gallery' ), value: 'masonry' },
+							{ label: __( 'None', 'webphoto-gallery' ), value: 'none' },
+							{ label: __( 'Small', 'webphoto-gallery' ), value: 'small' },
+							{ label: __( 'Normal', 'webphoto-gallery' ), value: 'normal' },
+							{ label: __( 'Large', 'webphoto-gallery' ), value: 'large' },
 						],
-						onChange: set( 'layout' ),
+						onChange: set( 'spacing' ),
 						__nextHasNoMarginBottom: true,
 					} ),
 					n

@@ -42,6 +42,9 @@ function webphoto_gallery_shortcode( $atts ) {
 			'columns'     => 4,
 			'size'        => 'full',
 			'layout'      => 'grid',
+			'align'       => '',
+			'shape'       => '',
+			'spacing'     => 'normal',
 			'limit'       => 0,
 			'title'       => 'yes',
 			'description' => 'yes',
@@ -63,6 +66,9 @@ function webphoto_gallery_block_render( $attributes ) {
 		'columns'     => isset( $a['columns'] ) ? $a['columns'] : 4,
 		'size'        => isset( $a['size'] ) ? $a['size'] : 'full',
 		'layout'      => isset( $a['layout'] ) ? $a['layout'] : 'grid',
+		'align'       => isset( $a['align'] ) ? $a['align'] : '',
+		'shape'       => isset( $a['shape'] ) ? $a['shape'] : '',
+		'spacing'     => isset( $a['spacing'] ) ? $a['spacing'] : 'normal',
 		'limit'       => isset( $a['limit'] ) ? $a['limit'] : 0,
 		'title'       => isset( $a['showTitle'] ) ? $a['showTitle'] : true,
 		'description' => isset( $a['showDescription'] ) ? $a['showDescription'] : true,
@@ -72,9 +78,10 @@ function webphoto_gallery_block_render( $attributes ) {
 	if ( '' === trim( (string) $atts['gallery'] ) ) {
 		return webphoto_gallery_notice( __( 'Choose a gallery in the block settings.', 'webphoto-gallery' ) );
 	}
-	$html = webphoto_gallery_render_album( $atts );
-	if ( function_exists( 'get_block_wrapper_attributes' ) && '' !== $html ) {
-		return '<div ' . get_block_wrapper_attributes() . '>' . $html . '</div>';
+	// The gallery itself is the block's wrapper, so the block's alignment and margins apply to it directly.
+	$html = webphoto_gallery_render_album( $atts, true );
+	if ( function_exists( 'get_block_wrapper_attributes' ) && '' !== $html && ! preg_match( '~^<div [^>]*data-webphoto-lightbox=~', $html ) ) {
+		return '<div ' . get_block_wrapper_attributes() . '>' . $html . '</div>'; // Notices and the password card.
 	}
 	return $html;
 }
@@ -111,13 +118,34 @@ function webphoto_gallery_order_photos( $photos, $order, $custom ) {
 	return $photos;
 }
 
-function webphoto_gallery_render_album( $atts ) {
+/**
+ * @param array $atts     Shortcode-style options.
+ * @param bool  $as_block The gallery is a block's outer element (takes the block's classes and styles).
+ */
+function webphoto_gallery_render_album( $atts, $as_block = false ) {
 	if ( '' === webphoto_gallery_public_url() ) {
 		return webphoto_gallery_notice( __( 'Set the WebPhoto server address in Settings → WebPhoto Gallery.', 'webphoto-gallery' ) );
 	}
 
 	$columns = max( 1, min( 8, (int) $atts['columns'] ) );
-	$layout  = in_array( $atts['layout'], array( 'grid', 'masonry' ), true ) ? $atts['layout'] : 'grid';
+	$layout  = in_array( $atts['layout'], array( 'grid', 'masonry', 'mosaic', 'slideshow' ), true ) ? $atts['layout'] : 'grid';
+	if ( 'mosaic' === $layout ) {
+		$columns = max( 3, $columns ); // One big photo needs room beside it.
+	}
+	$align   = isset( $atts['align'] ) && in_array( $atts['align'], array( 'left', 'center', 'right', 'wide', 'full' ), true ) ? $atts['align'] : '';
+	$shapes  = array(
+		'square'    => '1 / 1',
+		'landscape' => '3 / 2',
+		'portrait'  => '2 / 3',
+		'wide'      => '16 / 9',
+	);
+	$shape   = isset( $atts['shape'], $shapes[ $atts['shape'] ] ) ? $shapes[ $atts['shape'] ] : '';
+	$gaps    = array(
+		'none'  => '0px',
+		'small' => '3px',
+		'large' => '16px',
+	);
+	$gap     = isset( $atts['spacing'], $gaps[ $atts['spacing'] ] ) ? $gaps[ $atts['spacing'] ] : '';
 	$tile    = webphoto_gallery_tile_width( isset( $atts['size'] ) ? $atts['size'] : 'full' );
 	$limit   = max( 0, (int) $atts['limit'] );
 	$link    = in_array( $atts['link'], array( 'lightbox', 'webphoto', 'none' ), true ) ? $atts['link'] : 'lightbox';
@@ -174,12 +202,23 @@ function webphoto_gallery_render_album( $atts ) {
 	$show_names  = ! empty( $meta['filename'] );
 
 	wp_enqueue_style( 'webphoto-gallery' );
-	if ( 'lightbox' === $link ) {
+	if ( 'lightbox' === $link || 'slideshow' === $layout ) {
 		wp_enqueue_script( 'webphoto-gallery' );
 	}
 
-	$style = '--webphoto-columns:' . (int) $columns . ( $tile ? ';--webphoto-tile:' . (int) $tile . 'px' : '' );
-	$html  = '<div class="webphoto-gallery webphoto-gallery--' . esc_attr( $layout ) . ( $tile ? ' webphoto-gallery--sized' : '' ) . '" style="' . esc_attr( $style ) . '" data-webphoto-lightbox="' . ( 'lightbox' === $link ? '1' : '0' ) . '">';
+	$style = '--webphoto-columns:' . (int) $columns
+		. ( $tile ? ';--webphoto-tile:' . (int) $tile . 'px' : '' )
+		. ( '' !== $shape ? ';--webphoto-shape:' . $shape : '' )
+		. ( '' !== $gap ? ';--webphoto-gap:' . $gap : '' );
+	$class = 'webphoto-gallery webphoto-gallery--' . $layout . ( $tile ? ' webphoto-gallery--sized' : '' )
+		. ( '' !== $align ? ' webphoto-gallery--align-' . $align . ' align' . $align : '' );
+	if ( $as_block && function_exists( 'get_block_wrapper_attributes' ) ) {
+		// The block's own alignment class comes from WordPress; ours sits beside it.
+		$attrs = get_block_wrapper_attributes( array( 'class' => $class, 'style' => $style ) );
+	} else {
+		$attrs = 'class="' . esc_attr( $class ) . '" style="' . esc_attr( $style ) . '"';
+	}
+	$html = '<div ' . $attrs . ' data-webphoto-lightbox="' . ( 'lightbox' === $link ? '1' : '0' ) . '">';
 
 	$head = '';
 	if ( webphoto_gallery_bool( $atts['title'] ) && ! empty( $album['title'] ) ) {
@@ -206,7 +245,9 @@ function webphoto_gallery_render_album( $atts ) {
 		$html .= '<div class="webphoto-gallery__head">' . $head . '</div>';
 	}
 
-	$html .= '<ul class="webphoto-gallery__grid">';
+	$html .= 'slideshow' === $layout
+		? '<ul class="webphoto-gallery__grid" tabindex="0" aria-label="' . esc_attr__( 'Photos (scroll sideways for more)', 'webphoto-gallery' ) . '">'
+		: '<ul class="webphoto-gallery__grid">';
 	foreach ( $photos as $p ) {
 		if ( ! isset( $p['id'] ) ) {
 			continue;
@@ -221,7 +262,7 @@ function webphoto_gallery_render_album( $atts ) {
 
 		$img = '<img src="' . esc_url( webphoto_gallery_photo_url( $token, $p, 'thumb' ) ) . '" alt="' . esc_attr( $alt ) . '" loading="lazy" decoding="async"';
 		if ( $w > 0 && $h > 0 ) {
-			$img .= ' width="' . $w . '" height="' . $h . '"' . webphoto_gallery_srcset( $token, $p, $w, $h, $columns, $tile, 'grid' === $layout );
+			$img .= ' width="' . $w . '" height="' . $h . '"' . webphoto_gallery_srcset( $token, $p, $w, $h, $columns, $tile, 'masonry' !== $layout );
 		}
 		$img .= '>';
 		if ( $is_video ) {

@@ -33,7 +33,15 @@
 	};
 	// Same choices and labels as WebPhoto's own sort menus.
 	var ALBUM_SORTS = [ [ 'newest', 'sortNewestPhotos', 'Newest photos' ], [ 'oldest', 'sortOldestPhotos', 'Oldest photos' ], [ 'recent', 'sortRecent', 'Recently updated' ], [ 'title', 'sortTitle', 'Title A–Z' ], [ 'count', 'sortCount', 'Most photos' ] ];
-	var PHOTO_SIZES = [ [ 'small', 'sizeSmall', 'Small photos' ], [ 'medium', 'sizeMedium', 'Medium photos' ], [ 'large', 'sizeLarge', 'Large photos' ], [ 'full', 'sizeFull', 'Fill the width' ] ];
+	// How the photos sit in the post (classic editor only; blocks have these in the sidebar).
+	var DISPLAY_DEFAULTS = { layout: 'grid', columns: 4, size: 'full', align: '', shape: '', spacing: 'normal' };
+	var DISPLAY = {
+		layout: [ [ 'grid', 'layoutGrid', 'Grid' ], [ 'mosaic', 'layoutMosaic', 'Featured (one big photo)' ], [ 'slideshow', 'layoutSlideshow', 'Slideshow' ], [ 'masonry', 'layoutMasonry', 'Whole photos (masonry)' ] ],
+		align: [ [ '', 'alignNone', 'None' ], [ 'left', 'alignLeft', 'Left, text wraps around' ], [ 'center', 'alignCenter', 'Center' ], [ 'right', 'alignRight', 'Right, text wraps around' ], [ 'wide', 'alignWide', 'Wide' ], [ 'full', 'alignFull', 'Full width' ] ],
+		size: [ [ 'small', 'sizeSmall', 'Small' ], [ 'medium', 'sizeMedium', 'Medium' ], [ 'large', 'sizeLarge', 'Large' ], [ 'full', 'sizeFull', 'Fill the width' ] ],
+		shape: [ [ '', 'shapeDefault', 'Default' ], [ 'square', 'shapeSquare', 'Square' ], [ 'landscape', 'shapeLandscape', 'Landscape (3:2)' ], [ 'portrait', 'shapePortrait', 'Portrait (2:3)' ], [ 'wide', 'shapeWide', 'Widescreen (16:9)' ] ],
+		spacing: [ [ 'none', 'spacingNone', 'None' ], [ 'small', 'spacingSmall', 'Small' ], [ 'normal', 'spacingNormal', 'Normal' ], [ 'large', 'spacingLarge', 'Large' ] ],
+	};
 	var PHOTO_SORTS = [ [ 'album', 'sortAlbumOrder', 'Album order' ], [ 'oldest', 'sortOldest', 'Oldest first' ], [ 'newest', 'sortNewest', 'Newest first' ] ];
 	var num = function ( v, d ) { return typeof v === 'number' ? v : d; };
 	var ALBUM_CMP = {
@@ -73,7 +81,7 @@
 			albumSort: store.get( 'albumSort', 'newest' ),
 			photoSort: opts.order === 'oldest' || opts.order === 'newest' ? opts.order : 'album',
 			picked: ( opts.photos || [] ).slice(),
-			size: opts.size || 'full',
+			display: opts.display ? Object.assign( {}, DISPLAY_DEFAULTS, opts.display ) : null,
 		};
 		var lastFocus = document.activeElement;
 
@@ -114,8 +122,51 @@
 			var photos = state.mode === 'pick' ? state.picked.slice() : [];
 			if ( state.mode === 'pick' && ! photos.length ) return;
 			close();
-			if ( opts.onSelect ) opts.onSelect( { gallery: state.album.ref, photos: photos, title: state.album.title, order: state.photoSort, size: state.size } );
+			if ( opts.onSelect ) opts.onSelect( { gallery: state.album.ref, photos: photos, title: state.album.title, order: state.photoSort, display: state.display } );
 		}
+		// "Layout & alignment": a fold-out row of menus; the summary line says what's chosen.
+		function displayPanel() {
+			var d = state.display;
+			var label = function ( list, v ) { for ( var i = 0; i < list.length; i++ ) if ( list[ i ][ 0 ] === v ) return t( list[ i ][ 1 ], list[ i ][ 2 ] ); return ''; };
+			var summary = el( 'summary', { class: 'wpp-display-sum' } );
+			var fields = el( 'div', { class: 'wpp-display-fields' } );
+			var panel = el( 'details', { class: 'wpp-display', open: !! state.displayOpen, ontoggle: function () { state.displayOpen = panel.open; } }, [ summary, fields ] );
+			function field( key, name, list ) {
+				var sel = el( 'select', { class: 'wpp-sort' } );
+				list.forEach( function ( o ) { sel.appendChild( el( 'option', { value: String( o[ 0 ] ), selected: String( o[ 0 ] ) === String( d[ key ] ) }, [ typeof o[ 1 ] === 'string' ? t( o[ 1 ], o[ 2 ] ) : String( o[ 0 ] ) ] ) ); } );
+				sel.addEventListener( 'change', function () {
+					var v = key === 'columns' ? parseInt( sel.value, 10 ) : sel.value;
+					if ( key === 'layout' ) {
+						if ( v === 'slideshow' && d.layout !== 'slideshow' ) d.columns = 1;
+						if ( v === 'mosaic' && d.columns < 3 ) d.columns = 3;
+						if ( v !== 'slideshow' && d.layout === 'slideshow' && d.columns === 1 ) d.columns = 4;
+					}
+					d[ key ] = v;
+					draw();
+				} );
+				return el( 'label', { class: 'wpp-display-field' }, [ el( 'span', { text: name } ), sel ] );
+			}
+			function draw() {
+				var cols = [];
+				for ( var i = d.layout === 'mosaic' ? 3 : 1; i <= ( d.layout === 'slideshow' ? 4 : 8 ); i++ ) cols.push( [ i, null ] );
+				var aligns = opts.wideAlign ? DISPLAY.align : DISPLAY.align.slice( 0, 4 );
+				fields.textContent = '';
+				fields.appendChild( field( 'layout', t( 'layout', 'Layout' ), DISPLAY.layout ) );
+				fields.appendChild( field( 'align', t( 'alignment', 'Alignment' ), aligns ) );
+				fields.appendChild( field( 'columns', d.layout === 'slideshow' ? t( 'perView', 'Photos at a time' ) : t( 'columns', 'Columns' ), cols ) );
+				fields.appendChild( field( 'size', t( 'photoSize', 'Photo size' ), DISPLAY.size ) );
+				if ( d.layout !== 'masonry' ) fields.appendChild( field( 'shape', t( 'photoShape', 'Photo shape' ), DISPLAY.shape ) );
+				fields.appendChild( field( 'spacing', t( 'spacing', 'Space between photos' ), DISPLAY.spacing ) );
+				var bits = [ label( DISPLAY.layout, d.layout ) ];
+				if ( d.align ) bits.push( label( DISPLAY.align, d.align ) );
+				bits.push( ( d.layout === 'slideshow' ? t( 'perView', 'Photos at a time' ) : t( 'columns', 'Columns' ) ) + ': ' + d.columns );
+				bits.push( label( DISPLAY.size, d.size ) );
+				summary.textContent = t( 'layoutAlign', 'Layout & alignment' ) + ' — ' + bits.join( ' · ' );
+			}
+			draw();
+			return panel;
+		}
+
 		function loading( msg ) {
 			body.textContent = '';
 			body.appendChild( el( 'div', { class: 'wpp-empty' }, [ el( 'span', { class: 'wpp-spinner', 'aria-hidden': 'true' } ), msg || t( 'loading', 'Loading…' ) ] ) );
@@ -254,12 +305,6 @@
 				renderAlbum();
 				body.scrollTop = scroll;
 			} ) );
-			// Only where there's no settings sidebar (the classic editor); blocks set this in the sidebar.
-			if ( opts.size !== undefined ) {
-				var sizeSel = sortSelect( PHOTO_SIZES, state.size, function ( v ) { state.size = v; } );
-				sizeSel.setAttribute( 'aria-label', t( 'photoSize', 'Photo size' ) );
-				tools.appendChild( sizeSel );
-			}
 			if ( state.mode === 'pick' ) {
 				tools.appendChild( el( 'button', { type: 'button', class: 'button-link', onclick: function () { state.picked = ordered.map( function ( p ) { return p.id; } ); renderAlbum(); } }, [ t( 'selectAll', 'Select all' ) ] ) );
 				tools.appendChild( el( 'button', { type: 'button', class: 'button-link', onclick: function () { state.picked = []; renderAlbum(); } }, [ t( 'clear', 'Clear' ) ] ) );
@@ -268,6 +313,7 @@
 			body.appendChild( el( 'p', { class: 'wpp-note', text: state.mode === 'all'
 				? t( 'allHelp', 'Shows every photo in the album, in the order chosen on the right. Photos you add to it later in WebPhoto appear on your site by themselves.' )
 				: t( 'pickHelp', 'Click photos in the order you want them shown. Click again to remove.' ) } ) );
+			if ( state.display ) body.appendChild( displayPanel() );
 			if ( state.mode === 'pick' && a.shared ) {
 				body.appendChild( el( 'p', { class: 'wpp-note', text: t( 'sharedNote', 'This album is shared by link, so anyone who sees these photos on your site could open the whole album. To show only a few photos, put them in an album of their own in WebPhoto.' ) } ) );
 			}

@@ -37,6 +37,11 @@ html.wpp-open { overflow: hidden; }
 .wpp-meta { color: #757575; }
 .wpp-pick-tools { margin-left: auto; display: flex; gap: 16px; align-items: center; }
 .wpp-note { color: #757575; margin: -4px 0 14px; }
+.wpp-display { margin: 0 0 14px; border: 1px solid #dcdcde; border-radius: 8px; background: #f6f7f7; }
+.wpp-display-sum { padding: 10px 14px; cursor: pointer; font-weight: 600; }
+.wpp-display[open] .wpp-display-sum { border-bottom: 1px solid #dcdcde; }
+.wpp-display-fields { display: flex; flex-wrap: wrap; gap: 12px 16px; padding: 12px 14px 14px; }
+.wpp-display-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #50575e; }
 .wpp-note-bad { color: #b32d2e; }
 
 .wpp-grid { display: grid; gap: 16px; }

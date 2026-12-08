@@ -25,8 +25,14 @@
 		delete a.order;
 		if ( r.photos.length ) a.photos = r.photos.join( ',' );
 		else if ( r.order === 'oldest' || r.order === 'newest' ) a.order = r.order;
-		delete a.size;
-		if ( r.size && r.size !== 'full' ) a.size = r.size;
+		// Layout & alignment: only what differs from the defaults goes into the shortcode.
+		var defaults = { layout: 'grid', columns: 4, size: 'full', align: '', shape: '', spacing: 'normal' };
+		if ( r.display ) {
+			Object.keys( defaults ).forEach( function ( k ) {
+				delete a[ k ];
+				if ( r.display[ k ] !== undefined && String( r.display[ k ] ) !== String( defaults[ k ] ) ) a[ k ] = r.display[ k ];
+			} );
+		}
 		return a;
 	}
 
@@ -36,7 +42,8 @@
 		e.preventDefault();
 		var editorId = btn.getAttribute( 'data-editor' ) || 'content';
 		window.WebPhotoPicker.open( {
-			size: 'full',
+			display: {},
+			wideAlign: !! cfg.wide,
 			onSelect: function ( r ) {
 				var code = shortcode( applyPick( {}, r ) );
 				if ( window.wpActiveEditor !== editorId ) window.wpActiveEditor = editorId;
@@ -75,7 +82,15 @@
 				gallery: attrs.gallery || '',
 				photos: attrs.photos ? String( attrs.photos ).split( ',' ).map( function ( s ) { return s.trim(); } ).filter( Boolean ) : [],
 				order: attrs.order,
-				size: attrs.size || 'full',
+				display: {
+					layout: attrs.layout || 'grid',
+					columns: attrs.columns ? parseInt( attrs.columns, 10 ) || 4 : 4,
+					size: attrs.size || 'full',
+					align: attrs.align || '',
+					shape: attrs.shape || '',
+					spacing: attrs.spacing || 'normal',
+				},
+				wideAlign: !! cfg.wide,
 				onSelect: function ( r ) { update( shortcode( applyPick( attrs, r ) ) ); },
 			} );
 		},
