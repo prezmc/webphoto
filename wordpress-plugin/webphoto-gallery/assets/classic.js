@@ -26,7 +26,7 @@
 		if ( r.photos.length ) a.photos = r.photos.join( ',' );
 		else if ( r.order === 'oldest' || r.order === 'newest' ) a.order = r.order;
 		// Layout & alignment: only what differs from the defaults goes into the shortcode.
-		var defaults = { layout: 'grid', columns: 4, size: 'full', align: '', shape: '', spacing: 'normal' };
+		var defaults = { layout: 'grid', columns: 4, size: 'full', align: '', shape: '', spacing: 'normal', dates: 'no' };
 		if ( r.display ) {
 			Object.keys( defaults ).forEach( function ( k ) {
 				delete a[ k ];
@@ -89,6 +89,7 @@
 					align: attrs.align || '',
 					shape: attrs.shape || '',
 					spacing: attrs.spacing || 'normal',
+					dates: /^(yes|1|true|on|show)$/i.test( attrs.dates || '' ) ? 'yes' : 'no',
 				},
 				wideAlign: !! cfg.wide,
 				onSelect: function ( r ) { update( shortcode( applyPick( attrs, r ) ) ); },

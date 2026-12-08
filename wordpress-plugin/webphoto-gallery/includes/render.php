@@ -49,6 +49,7 @@ function webphoto_gallery_shortcode( $atts ) {
 			'title'       => 'yes',
 			'description' => 'yes',
 			'captions'    => 'yes',
+			'dates'       => 'no',
 			'link'        => 'lightbox',
 		),
 		$atts,
@@ -73,6 +74,7 @@ function webphoto_gallery_block_render( $attributes ) {
 		'title'       => isset( $a['showTitle'] ) ? $a['showTitle'] : true,
 		'description' => isset( $a['showDescription'] ) ? $a['showDescription'] : true,
 		'captions'    => isset( $a['showCaptions'] ) ? $a['showCaptions'] : true,
+		'dates'       => isset( $a['showDates'] ) ? $a['showDates'] : false,
 		'link'        => isset( $a['link'] ) ? $a['link'] : 'lightbox',
 	);
 	if ( '' === trim( (string) $atts['gallery'] ) ) {
@@ -197,7 +199,9 @@ function webphoto_gallery_render_album( $atts, $as_block = false ) {
 	$meta        = isset( $album['shareMeta'] ) && is_array( $album['shareMeta'] ) ? $album['shareMeta'] : array();
 	$page_url    = webphoto_gallery_album_page_url( $token, isset( $album['slug'] ) ? $album['slug'] : null );
 	$can_dl      = ! empty( $album['allowDownload'] );
-	$show_dates  = ! empty( $meta['date'] );
+	// Dates only when asked for (dates="yes"), and never when the album hides them.
+	$show_dates  = ! empty( $meta['date'] ) && webphoto_gallery_bool( isset( $atts['dates'] ) ? $atts['dates'] : 'no', false );
+	$show_title  = webphoto_gallery_bool( $atts['title'] );
 	$show_caps   = ! empty( $meta['caption'] ) && webphoto_gallery_bool( $atts['captions'] );
 	$show_names  = ! empty( $meta['filename'] );
 
@@ -221,22 +225,26 @@ function webphoto_gallery_render_album( $atts, $as_block = false ) {
 	$html = '<div ' . $attrs . ' data-webphoto-lightbox="' . ( 'lightbox' === $link ? '1' : '0' ) . '">';
 
 	$head = '';
-	if ( webphoto_gallery_bool( $atts['title'] ) && ! empty( $album['title'] ) ) {
+	if ( $show_title && ! empty( $album['title'] ) ) {
 		$head .= '<h3 class="webphoto-gallery__title"><a href="' . esc_url( $page_url ) . '" target="_blank" rel="noopener">' . esc_html( $album['title'] ) . '</a></h3>';
 	}
 	$range = '';
-	if ( ! empty( $album['firstAt'] ) && ! empty( $album['lastAt'] ) ) {
+	if ( $show_dates && ! empty( $album['firstAt'] ) && ! empty( $album['lastAt'] ) ) {
 		$first = webphoto_gallery_format_date( $album['firstAt'] );
 		$last  = webphoto_gallery_format_date( $album['lastAt'] );
 		$range = $first === $last ? $first : $first . ' – ' . $last;
 	}
-	if ( '' !== $head || '' !== $range ) {
-		$head .= '<p class="webphoto-gallery__meta">';
-		if ( '' !== $range ) {
-			$head .= '<span>' . esc_html( $range ) . '</span> · ';
-		}
+	// Under the title: the number of photos, and the dates if they're shown.
+	$bits = array();
+	if ( '' !== $range ) {
+		$bits[] = '<span>' . esc_html( $range ) . '</span>';
+	}
+	if ( '' !== $head ) {
 		/* translators: %s: number of photos and videos */
-		$head .= '<span>' . esc_html( sprintf( _n( '%s item', '%s items', $total, 'webphoto-gallery' ), number_format_i18n( $total ) ) ) . '</span></p>';
+		$bits[] = '<span>' . esc_html( sprintf( _n( '%s item', '%s items', $total, 'webphoto-gallery' ), number_format_i18n( $total ) ) ) . '</span>';
+	}
+	if ( $bits ) {
+		$head .= '<p class="webphoto-gallery__meta">' . implode( ' · ', $bits ) . '</p>';
 	}
 	if ( webphoto_gallery_bool( $atts['description'] ) && ! empty( $album['description'] ) ) {
 		$head .= '<div class="webphoto-gallery__description">' . wpautop( esc_html( $album['description'] ) ) . '</div>';

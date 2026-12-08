@@ -227,6 +227,13 @@
 					el( c.ToggleControl, { label: __( 'Album title', 'webphoto-gallery' ), checked: a.showTitle, onChange: set( 'showTitle' ), __nextHasNoMarginBottom: true } ),
 					el( c.ToggleControl, { label: __( 'Album description', 'webphoto-gallery' ), checked: a.showDescription, onChange: set( 'showDescription' ), __nextHasNoMarginBottom: true } ),
 					el( c.ToggleControl, {
+						label: __( 'Dates', 'webphoto-gallery' ),
+						help: __( 'When the photos were taken, under the title and in the large view. Only if the album shares dates in WebPhoto.', 'webphoto-gallery' ),
+						checked: !! a.showDates,
+						onChange: set( 'showDates' ),
+						__nextHasNoMarginBottom: true,
+					} ),
+					el( c.ToggleControl, {
 						label: __( 'Photo captions', 'webphoto-gallery' ),
 						help: __( 'Only shown if the album shares captions in WebPhoto.', 'webphoto-gallery' ),
 						checked: a.showCaptions,

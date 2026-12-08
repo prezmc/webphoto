@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.6.0
+Stable tag: 1.7.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -23,7 +23,7 @@ Photos appear as a responsive square grid or an uncropped masonry layout. Clicki
 
 Each album's sharing settings in WebPhoto are respected:
 
-* Dates, captions and file names show only when the album shares them.
+* Captions and file names show only when the album shares them. Dates show only when you turn them on and the album shares them.
 * The download button appears only when the album allows downloads.
 * Password-protected albums are never embedded. Visitors see the album title and a link to open it on WebPhoto, where they enter the password.
 * Private albums, expired links and albums whose sharing was turned off can't be shown at all.
@@ -47,6 +47,7 @@ You don't need to type these: the picker inserts them. For reference:
 * `align` — `left` or `right` (text flows around the photos), `center`, `wide` or `full` (if your theme supports them). Default: none.
 * `shape` — photo shape for grid, mosaic and slideshow: `square`, `landscape` (3:2), `portrait` (2:3) or `wide` (16:9). Default: square, or landscape for slideshows.
 * `spacing` — space between photos: `none`, `small`, `normal` (default) or `large`.
+* `dates` — `yes` to show when the photos were taken (under the title and in the large view). Off by default; never shown if the album hides dates in WebPhoto.
 * `limit` — show at most this many photos, with a "See all" link (default 0 = all).
 * `link` — `lightbox` (default), `webphoto` (opens the album on WebPhoto) or `none`.
 * `title`, `description`, `captions` — `yes` (default) or `no`.
@@ -92,6 +93,10 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.7.0 =
+* Dates are now off unless you turn them on: no date range under the title and no date in the large view. Turn on "Dates" in the block's Text settings, in the classic editor's "Layout & alignment" panel, or with `dates="yes"`.
+* With the album title turned off, the line with the photo count is gone too.
 
 = 1.6.0 =
 * Alignment: left or right with text flowing around the photos, center, wide and full width. In the block editor use the toolbar's alignment button; in the classic editor, the picker's new "Layout & alignment" panel.
