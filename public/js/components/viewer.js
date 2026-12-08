@@ -319,36 +319,57 @@ export function openViewer(opts) {
    * Caption with explicit Save / Cancel: they appear as soon as you type.
    * Enter saves (Shift+Enter for a new line), Esc puts back the saved caption.
    * Unsaved text is saved automatically if you move to another photo or close the viewer.
+   *
+   * A save only ever writes what was typed into this box, to this box's photo: nothing is
+   * saved unless the person typed here and the text differs from the caption the box was
+   * loaded with, and the server is told which caption we expect to replace (409 if it moved on).
    */
   function captionBox(p, d) {
-    const saved = () => d.description || '';
-    const ta = h('textarea.input', { placeholder: 'Add a caption…', value: saved(), rows: 2, maxlength: 2000, 'aria-label': 'Caption' });
+    const id = p.id;
+    let base = d.description || ''; // the caption as stored, when this box was drawn or last saved
+    let typed = false;               // the person has typed in this box since then
+    const ta = h('textarea.input', { placeholder: 'Add a caption…', rows: 2, maxlength: 2000, 'aria-label': 'Caption' });
+    ta.value = base; // a property, not the value attribute: a textarea ignores that attribute
     const state = h('span.cap-state.muted.small');
     const saveB = h('button.btn.sm.primary', { onClick: () => commit() }, icon('check'), 'Save');
     const cancelB = h('button.btn.sm', { onClick: () => revert() }, 'Cancel');
     const actions = h('div.cap-actions.hidden', saveB, cancelB, h('span.muted.small', 'Enter to save · Esc to cancel'));
-    const changed = () => ta.value.trim() !== saved().trim();
+    const changed = () => typed && ta.value.trim() !== base.trim();
     const refresh = () => { actions.classList.toggle('hidden', !changed()); if (changed()) state.textContent = ''; };
+    const stored = (v) => {
+      base = v || '';
+      d.description = v ?? null; p.description = v || undefined;
+      if (cur() === p) updateCaption();
+      opts.onUpdate?.(p);
+    };
+    let saving = false;
     async function commit({ quiet = false } = {}) {
-      if (!changed()) return refresh();
-      saveB.disabled = true;
+      if (!changed() || saving) return refresh();
+      saving = true; saveB.disabled = true;
+      const text = ta.value;
       try {
-        const r = await patch(`/api/photos/${p.id}`, { description: ta.value });
-        d.description = r.photo.description; p.description = r.photo.description || undefined;
-        if (cur() === p) updateCaption();
-        opts.onUpdate?.(p);
-        if (ta.isConnected) { ta.value = saved(); state.textContent = '✓ Saved'; setTimeout(() => { state.textContent = ''; }, 2500); }
+        const r = await patch(`/api/photos/${id}`, { description: text, expectDescription: base });
+        stored(r.photo.description);
+        if (ta.value === text) typed = false;
+        if (ta.isConnected && !typed) { ta.value = base; state.textContent = '✓ Saved'; setTimeout(() => { state.textContent = ''; }, 2500); }
         if (quiet) toast('Caption saved');
-      } catch (e) { toastError(e); } finally { saveB.disabled = false; refresh(); }
+      } catch (e) {
+        if (e.status === 409 && e.data && 'description' in e.data) {
+          // Someone (or another tab) changed it: show theirs; keep what was typed in the box if it's still open.
+          stored(e.data.description);
+          if (!ta.isConnected) typed = false;
+        }
+        toastError(e);
+      } finally { saving = false; saveB.disabled = false; refresh(); }
     }
-    function revert() { ta.value = saved(); refresh(); ta.blur(); }
-    ta.addEventListener('input', refresh);
+    function revert() { ta.value = base; typed = false; refresh(); ta.blur(); }
+    ta.addEventListener('input', () => { typed = true; refresh(); });
     ta.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); }
       else if (e.key === 'Escape') { e.preventDefault(); revert(); }
     });
-    pendingCaption = () => { if (ta.isConnected && changed()) commit({ quiet: true }); };
+    pendingCaption = () => { if (changed()) commit({ quiet: true }); };
     return h('div.caption-box', h('div.row', h('div.label.grow', 'Caption'), state), ta, actions);
   }
 

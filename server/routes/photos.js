@@ -20,6 +20,7 @@ import { ingestFile } from '../ingest.js';
 import { prewarm } from '../prewarm.js';
 import { clipsOf } from '../live.js';
 import { tagsOf } from './tags.js';
+import { recordCaption, capNorm } from '../captions.js';
 import { LIB, canEdit } from '../shared-library.js';
 
 const upload = multer({
@@ -327,11 +328,33 @@ r.patch('/:id', (req, res) => {
   const p = getOwnedPhoto(req.params.id, req.user);
   const b = req.body || {};
   const sets = [], vals = [];
-  if ('description' in b) { sets.push('description = ?'); vals.push(b.description ? String(b.description).slice(0, 2000) : null); }
+  let caption = null;
+  if ('description' in b) {
+    const next = b.description ? String(b.description).slice(0, 2000) : null;
+    // Optimistic check: the caption the client loaded must still be the one stored, so a
+    // save from a stale screen (another photo, another person's edit) can't overwrite it.
+    if ('expectDescription' in b && capNorm(b.expectDescription) !== capNorm(p.description)) {
+      throw httpError(409, 'This caption was changed somewhere else, so yours was not saved. Check it and try again.', { description: p.description ?? null });
+    }
+    // Clearing a caption must say which caption it means to clear. Older copies of the viewer
+    // saved an empty box over real captions; they never sent expectDescription.
+    if (!capNorm(next) && capNorm(p.description) && !('expectDescription' in b)) {
+      throw httpError(409, 'To remove a caption, reload the page and try again.', { description: p.description ?? null });
+    }
+    if (next !== (p.description ?? null)) {
+      sets.push('description = ?'); vals.push(next);
+      caption = { old: p.description ?? null, next };
+    }
+  }
   if ('favorite' in b) { sets.push('favorite = ?'); vals.push(b.favorite ? 1 : 0); }
   if ('archived' in b) { sets.push('archived = ?'); vals.push(b.archived ? 1 : 0); }
   if ('takenAt' in b && Number.isFinite(+b.takenAt)) { sets.push('taken_at = ?'); vals.push(+b.takenAt); }
-  if (sets.length) db.prepare(`UPDATE photos SET ${sets.join(', ')} WHERE id = ?`).run(...vals, p.id);
+  if (sets.length) {
+    db.transaction(() => {
+      db.prepare(`UPDATE photos SET ${sets.join(', ')} WHERE id = ?`).run(...vals, p.id);
+      if (caption) recordCaption(p.id, req.user.id, caption.old, caption.next, 'edit');
+    })();
+  }
   res.json({ photo: photoDetails(db.prepare('SELECT * FROM photos WHERE id = ?').get(p.id)) });
 });
 
