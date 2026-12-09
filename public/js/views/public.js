@@ -3,6 +3,7 @@ import { h, icon, toastError, plural, dateRange, downloadUrl, initials } from '.
 import { get, post, shareUrls } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
+import { coverImg } from '../cover.js';
 import { sortBar, sortLoaded, sortAlbums, readSort, ALBUM_SORTS } from '../components/sortbar.js';
 
 function topbar(app, user, extra) {
@@ -87,7 +88,7 @@ export async function exploreView(root, app, { home = false } = {}) {
     }
     const card = (a) => h('a.album-card', { href: a.slug ? `/g/${a.slug}` : `/s/${a.token}`, 'data-link': '', style: { color: 'inherit' } },
       h('div.cover',
-        a.cover && !a.locked ? h('img', { src: shareUrls(a.token).img(a.cover, 'thumb'), alt: '', loading: 'lazy' }) : h('div.ph', icon(a.locked ? 'lock' : 'image'))),
+        a.cover && !a.locked ? coverImg(shareUrls(a.token).img, a.cover, a.coverFrame) : h('div.ph', icon(a.locked ? 'lock' : 'image'))),
       h('h3', a.title),
       h('div.meta', [a.ownerName, plural(a.count, 'photo'), dateRange(a.firstAt, a.lastAt)].filter(Boolean).join(' · ')));
     const list = h('div');

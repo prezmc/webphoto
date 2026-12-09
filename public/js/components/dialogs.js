@@ -2,6 +2,7 @@ import { h, icon, openModal, toast, toastError, switchEl, copyText, plural, down
 import { get, post, put } from '../api.js';
 import { PhotoGrid } from './grid.js';
 import { libraryUrls } from '../api.js';
+import { applyFrame } from '../cover.js';
 
 /** Pick an album (or create one) and add photos to it. */
 export async function addToAlbumDialog(ids, { onDone } = {}) {
@@ -29,7 +30,7 @@ export async function addToAlbumDialog(ids, { onDone } = {}) {
       } catch (e) { toastError(e); }
     },
   },
-  h('div.thumb', a.cover ? h('img', { src: libraryUrls.img(a.cover, 'thumb'), alt: '' }) : icon('album')),
+  h('div.thumb', a.cover ? applyFrame(h('img', { src: libraryUrls.img(a.cover, 'thumb'), alt: '' }), a.coverFrame) : icon('album')),
   h('div.grow', h('div', { style: { fontWeight: 600 } }, a.title), h('div.muted.small', plural(a.count, 'item'))))));
   const m = openModal({
     title: `Add ${plural(ids.length, 'photo')} to album`,

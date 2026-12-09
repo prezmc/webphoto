@@ -43,6 +43,13 @@ function coverOf(a) {
   return c || null;
 }
 
+export const COVER_ZOOM_MAX = 4;
+/** The cover's framing ({ x, y, zoom }), or null when it shows whole-centred (the default). */
+export function coverFrame(a, cover) {
+  if (!cover || a.cover_frame_photo !== cover.id || a.cover_zoom == null) return null;
+  return { x: a.cover_x, y: a.cover_y, zoom: a.cover_zoom };
+}
+
 // A "Website plugin" key sees only albums its owner already shares (by link or publicly), and only what a
 // visitor of that share could see anyway: no private albums, no members, dates only if the share shows them.
 function sharedForSites(rows) {
@@ -52,7 +59,7 @@ function sharedForSites(rows) {
     const j = albumJson(a, 'owner');
     const dates = !!j.shareMeta?.date;
     return {
-      id: j.id, title: j.title, count: j.count, cover: j.hasPassword ? null : j.cover,
+      id: j.id, title: j.title, count: j.count, cover: j.hasPassword ? null : j.cover, coverFrame: j.hasPassword ? null : j.coverFrame,
       firstAt: dates ? j.firstAt : null, lastAt: dates ? j.lastAt : null, updatedAt: j.updatedAt,
       visibility: j.visibility, slug: j.slug, shareToken: j.shareToken, hasPassword: j.hasPassword, expiresAt: j.expiresAt,
     };
@@ -72,6 +79,7 @@ export function albumJson(a, role) {
     lastAt: a.last_at,
     cover: cover ? { id: cover.id, version: cover.version } : null,
     coverChosen: !!(a.cover_photo_id && cover?.id === a.cover_photo_id),
+    coverFrame: coverFrame(a, cover),
     visibility: a.visibility,
     customOrder: !!a.custom_order,
     slug: a.visibility === 'public' ? a.slug : null,
@@ -195,6 +203,27 @@ r.patch('/:id', (req, res) => {
     const ok = !b.coverPhotoId || db.prepare('SELECT 1 FROM album_photos WHERE album_id = ? AND photo_id = ?').get(album.id, b.coverPhotoId);
     if (!ok) throw httpError(400, 'Cover must be a photo in this album');
     sets.push('cover_photo_id = ?'); vals.push(b.coverPhotoId || null);
+    // A different cover starts unframed (unless this same request frames it).
+    if (!('coverFrame' in b) && (b.coverPhotoId || null) !== album.cover_photo_id) sets.push('cover_frame_photo = NULL');
+  }
+  if ('coverFrame' in b) {
+    const f = b.coverFrame;
+    // Frame the cover as it is after this request (a new coverPhotoId in the same request counts).
+    const cover = coverOf({ ...album, cover_photo_id: 'coverPhotoId' in b ? (b.coverPhotoId || null) : album.cover_photo_id });
+    if (f === null) sets.push('cover_frame_photo = NULL');
+    else {
+      if (typeof f !== 'object') throw httpError(400, 'coverFrame must be { x, y, zoom } or null');
+      const { x, y, zoom } = f;
+      const num = (v) => typeof v === 'number' && Number.isFinite(v);
+      if (!num(x) || !num(y) || x < 0 || x > 1 || y < 0 || y > 1) throw httpError(400, 'Cover position must be between 0 and 1');
+      if (!num(zoom) || zoom < 1 || zoom > COVER_ZOOM_MAX) throw httpError(400, `Cover zoom must be between 1 and ${COVER_ZOOM_MAX}`);
+      if (!cover) throw httpError(400, 'This album has no cover to adjust');
+      // The editor says which photo it framed; if the cover changed meanwhile, don't apply it to another photo.
+      if (f.photoId != null && String(f.photoId) !== cover.id) throw httpError(409, 'The album cover changed. Open the cover editor again.');
+      const r4 = (v) => Math.round(v * 10000) / 10000;
+      sets.push('cover_x = ?', 'cover_y = ?', 'cover_zoom = ?', 'cover_frame_photo = ?');
+      vals.push(r4(x), r4(y), r4(zoom), cover.id);
+    }
   }
   db.prepare(`UPDATE albums SET ${sets.join(', ')} WHERE id = ?`).run(...vals, album.id);
   if ('title' in b) syncSlug(album.id);

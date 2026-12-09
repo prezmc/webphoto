@@ -552,6 +552,43 @@ ok((await fetch(`${BASE}/api/photos`, { headers: { Authorization: `Bearer ${key}
   ok(await order() === [y2019, y2020, y2021].join(), 'album order: back to oldest first');
 }
 
+// ---- Cover framing (pan and zoom) ----
+{
+  const cf = client();
+  await cf('POST', '/api/auth/login', { username: 'olive', password: USER_PW });
+  const ids = [];
+  for (let i = 0; i < 2; i++) {
+    const f = new FormData(); f.append('name', `cf${i}.jpg`); f.append('file', new Blob([await sharp({ create: { width: 300, height: 200, channels: 3, background: { r: 30 + i * 150, g: 90, b: 20 } } }).jpeg().toBuffer()]), `cf${i}.jpg`);
+    ids.push((await cf('POST', '/api/photos/upload', f)).data.photo.id);
+  }
+  const al = (await cf('POST', '/api/albums', { title: 'Framing', photoIds: ids })).data.album;
+  const tk = (await cf('PUT', `/api/albums/${al.id}/sharing`, { visibility: 'public' })).data.album.shareToken;
+  const get = async () => (await cf('GET', `/api/albums/${al.id}`)).data.album;
+  ok(al.coverFrame === null, 'cover framing: none on a new album');
+  for (const bad of [{ x: 1.2, y: 0.5, zoom: 1 }, { x: 0.5, y: -0.1, zoom: 1 }, { x: 0.5, y: 0.5, zoom: 0.5 }, { x: 0.5, y: 0.5, zoom: 9 }, { x: '0.5', y: 0.5, zoom: 1 }, 'big', { x: 0.5, y: 0.5 }]) {
+    ok((await cf('PATCH', `/api/albums/${al.id}`, { coverFrame: bad })).status === 400, `cover framing: rejects ${JSON.stringify(bad)}`);
+  }
+  // Framing the automatic (first-photo) cover works too.
+  const auto = (await get()).cover.id;
+  let r = await cf('PATCH', `/api/albums/${al.id}`, { coverFrame: { x: 0.2, y: 0.7, zoom: 2, photoId: auto } });
+  ok(r.status === 200 && r.data.album.coverFrame?.zoom === 2 && r.data.album.coverFrame.x === 0.2, 'cover framing: saved on the automatic cover');
+  const other = ids.find((id) => id !== auto);
+  ok((await cf('PATCH', `/api/albums/${al.id}`, { coverFrame: { x: 0.5, y: 0.5, zoom: 2, photoId: other } })).status === 409, 'cover framing: refused for a photo that is not the cover');
+  const pub = (await (await fetch(`${BASE}/api/public/albums/${tk}`)).json()).album;
+  const ex = (await (await fetch(`${BASE}/api/public/explore`)).json()).albums.find((a) => a.id === al.id);
+  ok(pub.coverFrame?.y === 0.7 && ex?.coverFrame?.zoom === 2, 'cover framing: in shared and explore JSON');
+  r = await cf('PATCH', `/api/albums/${al.id}`, { coverPhotoId: other });
+  ok(r.data.album.cover.id === other && r.data.album.coverFrame === null, 'cover framing: a new cover starts unframed');
+  r = await cf('PATCH', `/api/albums/${al.id}`, { coverPhotoId: auto });
+  ok(r.data.album.coverFrame === null, 'cover framing: old framing does not come back with the old photo');
+  r = await cf('PATCH', `/api/albums/${al.id}`, { coverFrame: { x: 0.9, y: 0.1, zoom: 1.5 } });
+  ok(r.data.album.coverFrame?.x === 0.9, 'cover framing: saved on a chosen cover');
+  r = await cf('PATCH', `/api/albums/${al.id}`, { title: 'Framing 2' });
+  ok(r.data.album.coverFrame?.x === 0.9, 'cover framing: kept when editing other fields');
+  r = await cf('PATCH', `/api/albums/${al.id}`, { coverFrame: null });
+  ok(r.data.album.coverFrame === null, 'cover framing: reset');
+}
+
 // ---- Misc hardening ----
 ok((await admin('GET', '/api/admin/audit?limit=-1')).data.entries.length <= 500, 'audit limit clamped');
 r = await fetch(`${BASE}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
