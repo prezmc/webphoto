@@ -51,6 +51,7 @@ function webphoto_gallery_shortcode( $atts ) {
 			'captions'    => 'yes',
 			'dates'       => 'no',
 			'link'        => 'lightbox',
+			'framing'     => '',
 		),
 		$atts,
 		'webphoto'
@@ -76,6 +77,7 @@ function webphoto_gallery_block_render( $attributes ) {
 		'captions'    => isset( $a['showCaptions'] ) ? $a['showCaptions'] : true,
 		'dates'       => isset( $a['showDates'] ) ? $a['showDates'] : false,
 		'link'        => isset( $a['link'] ) ? $a['link'] : 'lightbox',
+		'framing'     => isset( $a['framing'] ) ? $a['framing'] : '',
 	);
 	if ( '' === trim( (string) $atts['gallery'] ) ) {
 		return webphoto_gallery_notice( __( 'Choose a gallery in the block settings.', 'webphoto-gallery' ) );
@@ -86,6 +88,46 @@ function webphoto_gallery_block_render( $attributes ) {
 		return '<div ' . get_block_wrapper_attributes() . '>' . $html . '</div>'; // Notices and the password card.
 	}
 	return $html;
+}
+
+/**
+ * Per-photo framing from the picker: "id:x,y,zoom;…" with x and y the focal point in percent
+ * (0–100, like CSS object-position) and zoom 1–4. Returns id => array( x, y, zoom ).
+ */
+function webphoto_gallery_parse_framing( $value ) {
+	$out = array();
+	foreach ( explode( ';', (string) $value ) as $part ) {
+		if ( ! preg_match( '~^\s*([A-Za-z0-9_-]{1,64}):(\d{1,3}(?:\.\d+)?),(\d{1,3}(?:\.\d+)?),(\d(?:\.\d+)?)\s*$~', $part, $m ) ) {
+			continue;
+		}
+		$x = (float) $m[2];
+		$y = (float) $m[3];
+		$z = (float) $m[4];
+		if ( $x <= 100 && $y <= 100 && $z >= 1 && $z <= 4 ) {
+			$out[ $m[1] ] = array( $x, $y, $z );
+		}
+		if ( count( $out ) >= 500 ) {
+			break;
+		}
+	}
+	return $out;
+}
+
+/** Framing from WebPhoto's album JSON (coverFrame: x, y 0–1, zoom) as array( x%, y%, zoom ), or null. */
+function webphoto_gallery_cover_frame( $album ) {
+	$f = isset( $album['coverFrame'] ) && is_array( $album['coverFrame'] ) ? $album['coverFrame'] : null;
+	if ( ! $f || ! isset( $f['x'], $f['y'], $f['zoom'] ) || ! is_numeric( $f['x'] ) || ! is_numeric( $f['y'] ) || ! is_numeric( $f['zoom'] ) ) {
+		return null;
+	}
+	return array( max( 0, min( 100, $f['x'] * 100 ) ), max( 0, min( 100, $f['y'] * 100 ) ), max( 1, min( 4, (float) $f['zoom'] ) ) );
+}
+
+/** class and style attributes that frame an object-fit: cover image (see .webphoto-framed in gallery.css). */
+function webphoto_gallery_frame_attrs( $frame ) {
+	if ( ! $frame ) {
+		return '';
+	}
+	return ' class="webphoto-framed" style="' . esc_attr( sprintf( '--wpf-x:%s%%;--wpf-y:%s%%;--wpf-z:%s', round( $frame[0], 2 ), round( $frame[1], 2 ), round( $frame[2], 3 ) ) ) . '"';
 }
 
 /**
@@ -171,6 +213,8 @@ function webphoto_gallery_render_album( $atts, $as_block = false ) {
 	$token  = $data['token'];
 	$photos = $data['photos'];
 	// Hand-picked photos, in the order they were picked. Photos later removed from the album just drop out.
+	// Framing (pan and zoom) chosen in the picker, for layouts that cut photos to a shape.
+	$framing = in_array( $layout, array( 'grid', 'mosaic', 'slideshow' ), true ) ? webphoto_gallery_parse_framing( isset( $atts['framing'] ) ? $atts['framing'] : '' ) : array();
 	$picked = array_values( array_filter( array_map( 'trim', explode( ',', (string) ( isset( $atts['photos'] ) ? $atts['photos'] : '' ) ) ), function ( $id ) {
 		return '' !== $id && preg_match( '~^[A-Za-z0-9_-]+$~', $id );
 	} ) );
@@ -270,9 +314,11 @@ function webphoto_gallery_render_album( $atts, $as_block = false ) {
 		$w        = isset( $p['width'] ) ? (int) $p['width'] : 0;
 		$h        = isset( $p['height'] ) ? (int) $p['height'] : 0;
 
-		$img = '<img src="' . esc_url( webphoto_gallery_photo_url( $token, $p, 'thumb' ) ) . '" alt="' . esc_attr( $alt ) . '" loading="lazy" decoding="async"';
+		$frame    = $picked && isset( $framing[ (string) $p['id'] ] ) ? $framing[ (string) $p['id'] ] : null;
+
+		$img = '<img src="' . esc_url( webphoto_gallery_photo_url( $token, $p, 'thumb' ) ) . '" alt="' . esc_attr( $alt ) . '" loading="lazy" decoding="async"' . webphoto_gallery_frame_attrs( $frame );
 		if ( $w > 0 && $h > 0 ) {
-			$img .= ' width="' . $w . '" height="' . $h . '"' . webphoto_gallery_srcset( $token, $p, $w, $h, $columns, $tile, ! in_array( $layout, array( 'masonry', 'column' ), true ) );
+			$img .= ' width="' . $w . '" height="' . $h . '"' . webphoto_gallery_srcset( $token, $p, $w, $h, $columns, $tile, ! in_array( $layout, array( 'masonry', 'column' ), true ), $frame ? $frame[2] : 1 );
 		}
 		$img .= '>';
 		if ( $is_video ) {
@@ -361,9 +407,11 @@ function webphoto_gallery_list_shortcode( $atts ) {
 		$url   = webphoto_gallery_album_page_url( $a['token'], isset( $a['slug'] ) ? $a['slug'] : null );
 		$html .= '<li class="webphoto-albums__item"><a href="' . esc_url( $url ) . '" target="_blank" rel="noopener">';
 		if ( ! empty( $a['cover']['id'] ) ) {
-			$html .= '<img src="' . esc_url( webphoto_gallery_photo_url( $a['token'], $a['cover'], 'thumb' ) ) . '" alt="" loading="lazy" decoding="async">';
+			// The cover as framed in WebPhoto; a zoomed-in cover needs the larger image to stay sharp.
+			$frame  = webphoto_gallery_cover_frame( $a );
+			$html  .= '<span class="webphoto-albums__cover"><img src="' . esc_url( webphoto_gallery_photo_url( $a['token'], $a['cover'], $frame && $frame[2] >= 1.25 ? 'preview' : 'thumb' ) ) . '" alt="" loading="lazy" decoding="async"' . webphoto_gallery_frame_attrs( $frame ) . '></span>';
 		} else {
-			$html .= '<span class="webphoto-albums__blank" aria-hidden="true"></span>';
+			$html .= '<span class="webphoto-albums__cover webphoto-albums__blank" aria-hidden="true"></span>';
 		}
 		$html .= '<span class="webphoto-albums__title">' . esc_html( isset( $a['title'] ) ? $a['title'] : '' ) . '</span>';
 		$count = isset( $a['count'] ) ? (int) $a['count'] : 0;
@@ -390,14 +438,15 @@ function webphoto_gallery_tile_width( $size ) {
  * bigger one only when a photo is shown large. Sizes follow WebPhoto's own images
  * (thumb fits 720x480, preview fits 2048x2048, never enlarged).
  */
-function webphoto_gallery_srcset( $token, $photo, $w, $h, $columns, $tile, $square ) {
+function webphoto_gallery_srcset( $token, $photo, $w, $h, $columns, $tile, $square, $zoom = 1 ) {
 	$thumb_w   = (int) round( $w * min( 1, 720 / $w, 480 / $h ) );
 	$preview_w = (int) round( $w * min( 1, 2048 / max( $w, $h ) ) );
 	if ( $preview_w <= $thumb_w * 1.2 ) {
 		return '';
 	}
 	// A square tile crops a wide photo from its middle, so the image is drawn wider than the tile.
-	$stretch = $square ? max( 1, $w / $h ) : 1;
+	// A zoomed-in photo (framing from the picker) is drawn bigger still.
+	$stretch = ( $square ? max( 1, $w / $h ) : 1 ) * max( 1, (float) $zoom );
 	$cols    = max( 1, (int) $columns );
 	if ( $tile ) {
 		$wide  = $cols * $tile;

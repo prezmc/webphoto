@@ -23,7 +23,9 @@
 		a.gallery = r.gallery;
 		delete a.photos;
 		delete a.order;
+		delete a.framing;
 		if ( r.photos.length ) a.photos = r.photos.join( ',' );
+		if ( r.photos.length && r.framing ) a.framing = r.framing; // Pan and zoom of chosen photos.
 		else if ( r.order === 'oldest' || r.order === 'newest' ) a.order = r.order;
 		// Layout & alignment: only what differs from the defaults goes into the shortcode.
 		var defaults = { layout: 'grid', columns: 4, size: 'full', align: '', shape: '', spacing: 'normal', dates: 'no', title: 'no', captions: 'yes' };
@@ -114,6 +116,7 @@
 				gallery: attrs.gallery || '',
 				photos: attrs.photos ? String( attrs.photos ).split( ',' ).map( function ( s ) { return s.trim(); } ).filter( Boolean ) : [],
 				order: attrs.order,
+				framing: attrs.framing || '',
 				display: {
 					layout: attrs.layout || 'grid',
 					columns: attrs.columns ? parseInt( attrs.columns, 10 ) || 4 : 4,

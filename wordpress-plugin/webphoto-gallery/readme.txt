@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.9.1
+Stable tag: 1.10.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -51,6 +51,7 @@ You don't need to type these: the picker inserts them. For reference:
 * `limit` — show at most this many photos, with a "See all" link (default 0 = all).
 * `link` — `lightbox` (default), `webphoto` (opens the album on WebPhoto) or `none`.
 * `title`, `description` — `yes` to show the album's name (with its photo count) or description above the photos. Off by default.
+* `framing` — pan and zoom for chosen photos, set by the picker: `id:x,y,zoom` separated by `;`, with `x` and `y` the point to keep in view in percent (`50,50` is the middle) and `zoom` from 1 to 4. Used by grid, mosaic and slideshow layouts.
 * `captions` — `no` hides photo captions, on the photos and in the large view. Default `yes` (shown when the album shares captions).
 
 `[webphoto_galleries columns="3" limit="0"]` lists all public galleries on the server as cards that link to WebPhoto. Password-protected galleries are left out.
@@ -94,6 +95,10 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.10.0 =
+* Frame chosen photos: in the picker, click a chosen photo in the tray at the bottom to move it and zoom in or out (drag, slider, scroll wheel, trackpad or two-finger pinch, arrow keys and + / −). The framing is used by the Grid, Featured and Slideshow layouts and adapts to the photo shape you pick. It's saved with the gallery (`framing` in the shortcode).
+* Album covers show the way they were framed in WebPhoto, on `[webphoto_galleries]` cards and in the picker. (Needs an up-to-date WebPhoto.)
 
 = 1.9.1 =
 * Fix: in the classic editor, the gallery preview could be cut off after changing its layout with the pencil (for example to Vertical column). The preview now grows to fit as photos load.

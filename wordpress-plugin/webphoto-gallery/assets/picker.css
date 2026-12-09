@@ -57,6 +57,7 @@ html.wpp-open { overflow: hidden; }
 .wpp-cover img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s ease; }
 .wpp-cover-blank { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 28px; opacity: .6; }
 .wpp-card:hover .wpp-cover img { transform: scale(1.04); }
+.wpp-card:hover .wpp-cover img.webphoto-framed { transform: scale(calc(var(--wpf-z, 1) * 1.04)); }
 .wpp-card:hover .wpp-cover, .wpp-card:focus-visible .wpp-cover { box-shadow: 0 0 0 3px #3858e9; }
 .wpp-card-title { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wpp-card-meta { color: #757575; font-size: 12px; }
@@ -97,6 +98,10 @@ html.wpp-open { overflow: hidden; }
 .wpp .wpp-btn { height: 36px; padding: 0 16px; font-size: 13px; }
 .wpp-tray { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; overflow-x: auto; max-width: 100%; }
 .wpp-tray-item { flex: none; width: 40px; height: 40px; border-radius: 4px; overflow: hidden; cursor: grab; margin: 0; outline: 2px solid transparent; }
+.wpp-tray-btn { all: unset; position: relative; display: block; width: 100%; height: 100%; overflow: hidden; cursor: pointer; border-radius: 4px; }
+.wpp-tray-btn:focus-visible { box-shadow: inset 0 0 0 2px #3858e9; }
+.wpp-tray-btn.is-framed::after, .wpp-framed-badge { content: ''; position: absolute; right: 3px; bottom: 3px; width: 8px; height: 8px; border-radius: 50%; background: #3858e9; box-shadow: 0 0 0 2px #fff; }
+.wpp-framed-badge { right: 8px; bottom: 8px; width: 10px; height: 10px; }
 .wpp-tray-item img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .wpp-tray-item.is-drag { opacity: .4; }
 .wpp-tray-item.is-over { outline-color: #3858e9; }
@@ -121,3 +126,26 @@ html.wpp-open { overflow: hidden; }
 .webphoto-block-placeholder .webphoto-or { color: #757575; }
 .webphoto-block-paste { display: flex; gap: 8px; width: 100%; max-width: 520px; }
 .webphoto-block-paste .components-base-control { flex: 1; }
+
+/* Framing editor, laid over the picker (picker.js frameEditor). */
+.wpp img.webphoto-framed { object-fit: cover; object-position: var(--wpf-x, 50%) var(--wpf-y, 50%); transform: scale(var(--wpf-z, 1)); transform-origin: var(--wpf-x, 50%) var(--wpf-y, 50%); }
+.wpp { position: relative; }
+.wpp-fe { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 12px; overflow: auto; padding: 20px 24px; background: #fff; }
+.wpp-fe-title { margin: 0; font-size: 16px; align-self: stretch; }
+.wpp-fe-frame { position: relative; flex: none; overflow: hidden; border-radius: 6px; background: #f0f0f0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; outline: none; }
+.wpp-fe-frame:focus-visible { box-shadow: 0 0 0 3px #3858e9; }
+.wpp-fe-frame.is-dragging { cursor: grabbing; }
+.wpp-fe-frame img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.wpp-fe-frame.is-animating img { transition: transform .2s ease, object-position .2s ease; }
+.wpp-fe-zoom { display: flex; align-items: center; gap: 8px; width: min(100%, 440px); }
+.wpp-fe-zoom input[type='range'] { flex: 1; accent-color: #3858e9; }
+.wpp-fe-zoom .wpp-iconbtn { font-size: 20px; }
+.wpp-fe-hint { margin: 0; color: #757575; font-size: 12px; text-align: center; }
+.wpp-fe-note { margin: 0; max-width: 440px; }
+.wpp-fe-minis { display: flex; justify-content: center; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.wpp-fe-minis figure { margin: 0; text-align: center; font-size: 11px; color: #757575; }
+.wpp-fe-mini { display: block; height: 56px; overflow: hidden; border-radius: 4px; background: #f0f0f0; margin-bottom: 3px; }
+.wpp-fe-mini img { display: block; width: 100%; height: 100%; }
+.wpp-fe-foot { display: flex; justify-content: flex-end; gap: 8px; align-self: stretch; margin-top: auto; padding-top: 8px; }
+@media (max-width: 600px) { .wpp-fe { padding: 14px 16px; } .wpp-fe-mini { height: 42px; } }
+@media (prefers-reduced-motion: reduce) { .wpp-fe-frame.is-animating img { transition: none; } }

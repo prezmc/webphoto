@@ -19,7 +19,7 @@ Your WebPhoto server needs a version from December 2026 or later; older versions
 - **Block editor:** add the **WebPhoto Gallery** block and click **Choose from WebPhoto**.
 - **Classic editor:** click **Add WebPhoto** next to Add Media.
 
-Pick an album, then **Add album** for the whole thing, or **Choose photos** and click the ones you want in the order you want. Whole albums update by themselves when you add photos in WebPhoto.
+Pick an album, then **Add album** for the whole thing, or **Choose photos** and click the ones you want in the order you want. Whole albums update by themselves when you add photos in WebPhoto. To frame a chosen photo (move it and zoom in or out), click it in the row of chosen photos at the bottom of the picker.
 
 Each album's sharing settings in WebPhoto decide what visitors see (dates, captions, file names, downloads). Password-protected albums can't be shown on your site; visitors get a link to open them on WebPhoto instead.
 

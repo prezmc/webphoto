@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       WebPhoto Gallery
  * Description:       Show public and link-shared WebPhoto albums on your site as a photo grid with a lightbox. Shortcodes [webphoto] and [webphoto_galleries], and a block.
- * Version:           1.9.1
+ * Version:           1.10.0
  * Requires at least: 6.1
  * Requires PHP:      7.4
  * Author:            WebPhoto
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WEBPHOTO_GALLERY_VERSION', '1.9.1' );
+define( 'WEBPHOTO_GALLERY_VERSION', '1.10.0' );
 define( 'WEBPHOTO_GALLERY_FILE', __FILE__ );
 define( 'WEBPHOTO_GALLERY_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WEBPHOTO_GALLERY_URL', plugin_dir_url( __FILE__ ) );
@@ -161,6 +161,24 @@ function webphoto_gallery_picker_strings() {
 		'addNone'          => __( 'Choose some photos', 'webphoto-gallery' ),
 		'order'            => __( 'Chosen photos, in order', 'webphoto-gallery' ),
 		'dragHelp'         => __( 'Drag to change the order', 'webphoto-gallery' ),
+		'trayHelp'         => __( 'Click to adjust the framing. Drag to change the order.', 'webphoto-gallery' ),
+		'trayHelpOne'      => __( 'Click to adjust the framing.', 'webphoto-gallery' ),
+		/* translators: %1$s: position of the photo among the chosen ones */
+		'frameNth'         => __( 'Photo %1$s: adjust framing', 'webphoto-gallery' ),
+		'framed'           => __( 'Framed', 'webphoto-gallery' ),
+		'framePhoto'       => __( 'Frame photo', 'webphoto-gallery' ),
+		'frameHint'        => __( 'Drag to move the photo. Zoom with the slider, the scroll wheel or a pinch.', 'webphoto-gallery' ),
+		'frameHelpA11y'    => __( 'Photo framing. Drag, or use the arrow keys, to move the photo. Plus and minus zoom in and out.', 'webphoto-gallery' ),
+		'frameLayoutNote'  => __( 'This layout shows whole photos, so framing is used only if you switch to Grid, Featured or Slideshow.', 'webphoto-gallery' ),
+		'frameDone'        => __( 'Done', 'webphoto-gallery' ),
+		'zoom'             => __( 'Zoom', 'webphoto-gallery' ),
+		'zoomIn'           => __( 'Zoom in', 'webphoto-gallery' ),
+		'zoomOut'          => __( 'Zoom out', 'webphoto-gallery' ),
+		'reset'            => __( 'Reset', 'webphoto-gallery' ),
+		'shape_square'     => __( 'Square', 'webphoto-gallery' ),
+		'shape_landscape'  => __( 'Landscape', 'webphoto-gallery' ),
+		'shape_portrait'   => __( 'Portrait', 'webphoto-gallery' ),
+		'shape_wide'       => __( 'Wide', 'webphoto-gallery' ),
 	);
 }
 

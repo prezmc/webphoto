@@ -59,6 +59,9 @@
 .webphoto-gallery__link { display: block; height: 100%; }
 .webphoto-gallery__link img { transition: transform .25s ease; }
 .webphoto-gallery__link:hover img, .webphoto-gallery__link:focus-visible img { transform: scale(1.03); }
+/* Framing (pan and zoom) chosen in the picker, or a WebPhoto album cover's framing. */
+img.webphoto-framed { object-position: var(--wpf-x, 50%) var(--wpf-y, 50%); transform: scale(var(--wpf-z, 1)); transform-origin: var(--wpf-x, 50%) var(--wpf-y, 50%); }
+.webphoto-gallery__link:hover img.webphoto-framed, .webphoto-gallery__link:focus-visible img.webphoto-framed { transform: scale(calc(var(--wpf-z, 1) * 1.03)); }
 .webphoto-gallery__link:focus-visible { outline: 3px solid currentColor; outline-offset: -3px; }
 
 /* Photo size: the grid never grows past columns x the chosen photo width. */
@@ -111,10 +114,11 @@
 @media (max-width: 480px) { .webphoto-albums { grid-template-columns: 1fr; } }
 .webphoto-albums__item { margin: 0; }
 .webphoto-albums__item a { display: block; text-decoration: none; color: inherit; }
-.webphoto-albums__item img, .webphoto-albums__blank {
-	display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 6px; margin: 0 0 .4em;
+.webphoto-albums__cover {
+	display: block; width: 100%; aspect-ratio: 3 / 2; overflow: hidden; border-radius: 6px; margin: 0 0 .4em;
 	background: rgba(127, 127, 127, .15);
 }
+.webphoto-albums__cover img { display: block; width: 100%; height: 100%; object-fit: cover; margin: 0; }
 .webphoto-albums__title { display: block; font-weight: 600; }
 .webphoto-albums__count { display: block; font-size: .85em; opacity: .7; }
 

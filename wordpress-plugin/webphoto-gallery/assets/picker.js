@@ -2,8 +2,9 @@
  * WebPhoto picker: a dialog to choose an album, or particular photos from it.
  * Used by the block editor and the classic editor's "Add WebPhoto" button.
  *
- *   WebPhotoPicker.open({ gallery: 'summer-trip', photos: [], pick: false, onSelect: function (r) {} })
- *   r = { gallery: 'summer-trip' | 's:<token>', photos: ['id', …] (empty = whole album), title: 'Summer Trip' }
+ *   WebPhotoPicker.open({ gallery: 'summer-trip', photos: [], framing: '', pick: false, layout: 'grid', shape: '', onSelect: function (r) {} })
+ *   r = { gallery: 'summer-trip' | 's:<token>', photos: ['id', …] (empty = whole album), title: 'Summer Trip',
+ *         framing: 'id:x,y,zoom;…' (pan and zoom of chosen photos; x, y in percent) }
  */
 ( function () {
 	'use strict';
@@ -70,6 +71,178 @@
 		return sel;
 	}
 
+	/* ---------- Framing (pan and zoom) of chosen photos ---------- */
+	// "id:x,y,zoom;…" (x, y: focal point in percent, as CSS object-position; zoom 1–4) <-> { id: { x, y, zoom } } with x, y 0–1.
+	var ZOOM_MAX = 4;
+	function parseFraming( str ) {
+		var out = {};
+		String( str || '' ).split( ';' ).forEach( function ( part ) {
+			var m = /^\s*([A-Za-z0-9_-]{1,64}):([\d.]+),([\d.]+),([\d.]+)\s*$/.exec( part );
+			if ( ! m ) return;
+			var x = +m[ 2 ], y = +m[ 3 ], z = +m[ 4 ];
+			if ( x >= 0 && x <= 100 && y >= 0 && y <= 100 && z >= 1 && z <= ZOOM_MAX ) out[ m[ 1 ] ] = { x: x / 100, y: y / 100, zoom: z };
+		} );
+		return out;
+	}
+	var isPlain = function ( f ) { return ! f || ( Math.abs( f.x - 0.5 ) < 1e-3 && Math.abs( f.y - 0.5 ) < 1e-3 && Math.abs( f.zoom - 1 ) < 1e-3 ); };
+	function framingString( framing, ids ) {
+		var r2 = function ( v ) { return String( Math.round( v * 100 ) / 100 ); };
+		return ids.filter( function ( id ) { return ! isPlain( framing[ id ] ); } ).map( function ( id ) {
+			var f = framing[ id ];
+			return id + ':' + r2( f.x * 100 ) + ',' + r2( f.y * 100 ) + ',' + r2( f.zoom );
+		} ).join( ';' );
+	}
+	// Same CSS as the page (.webphoto-framed in gallery.css): object-position + scale() around that point.
+	function applyFrame( img, f ) {
+		f = f || { x: 0.5, y: 0.5, zoom: 1 };
+		img.classList.add( 'webphoto-framed' );
+		img.style.setProperty( '--wpf-x', ( f.x * 100 ).toFixed( 2 ) + '%' );
+		img.style.setProperty( '--wpf-y', ( f.y * 100 ).toFixed( 2 ) + '%' );
+		img.style.setProperty( '--wpf-z', String( f.zoom ) );
+		return img;
+	}
+	var SHAPES = { square: [ '1 / 1', 1 ], landscape: [ '3 / 2', 1.5 ], portrait: [ '2 / 3', 2 / 3 ], wide: [ '16 / 9', 16 / 9 ] };
+	var clamp = function ( v, lo, hi ) { return Math.min( hi, Math.max( lo, v ) ); };
+
+	/**
+	 * An editor laid over the picker: drag to move the photo; slider, wheel, trackpad or two-finger
+	 * pinch to zoom; arrow keys and + / − too. done(frame) on Done (frame null = as it was: centred, not zoomed).
+	 */
+	function frameEditor( host, photo, frame, o ) {
+		var st = Object.assign( { x: 0.5, y: 0.5, zoom: 1 }, frame || {} );
+		var reduce = window.matchMedia && window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches;
+		var shape = SHAPES[ o.shape ] || ( o.layout === 'slideshow' ? SHAPES.landscape : SHAPES.square );
+		var img = el( 'img', { src: photo.preview || photo.thumb, alt: '', draggable: 'false' } );
+		var frameEl = el( 'div', {
+			class: 'wpp-fe-frame', tabindex: '0', role: 'application',
+			'aria-label': t( 'frameHelpA11y', 'Photo framing. Drag, or use the arrow keys, to move the photo. Plus and minus zoom in and out.' ),
+			style: 'aspect-ratio:' + shape[ 0 ] + ';width:min(100%, 440px, calc(52vh * ' + shape[ 1 ].toFixed( 4 ) + '))',
+		}, [ img ] );
+		var minis = [];
+		var miniRow = el( 'div', { class: 'wpp-fe-minis', 'aria-hidden': 'true' }, Object.keys( SHAPES ).map( function ( k ) {
+			var m = el( 'img', { src: photo.thumb, alt: '', draggable: 'false' } );
+			minis.push( m );
+			return el( 'figure', {}, [ el( 'span', { class: 'wpp-fe-mini', style: 'aspect-ratio:' + SHAPES[ k ][ 0 ] }, [ m ] ), el( 'figcaption', { text: t( 'shape_' + k, { square: 'Square', landscape: 'Landscape', portrait: 'Portrait', wide: 'Wide' }[ k ] ) } ) ] );
+		} ) );
+		var slider = el( 'input', { type: 'range', min: '1', max: String( ZOOM_MAX ), step: '0.01', value: String( st.zoom ), 'aria-label': t( 'zoom', 'Zoom' ) } );
+		var zoomOut = el( 'button', { type: 'button', class: 'wpp-iconbtn', 'aria-label': t( 'zoomOut', 'Zoom out' ) }, [ '−' ] );
+		var zoomIn = el( 'button', { type: 'button', class: 'wpp-iconbtn', 'aria-label': t( 'zoomIn', 'Zoom in' ) }, [ '+' ] );
+		var resetBtn = el( 'button', { type: 'button', class: 'button' }, [ t( 'reset', 'Reset' ) ] );
+		var cancelBtn = el( 'button', { type: 'button', class: 'button' }, [ t( 'cancel', 'Cancel' ) ] );
+		var doneBtn = el( 'button', { type: 'button', class: 'button button-primary' }, [ t( 'frameDone', 'Done' ) ] );
+		var note = o.layout === 'masonry' || o.layout === 'column'
+			? el( 'p', { class: 'wpp-note wpp-fe-note', text: t( 'frameLayoutNote', 'This layout shows whole photos, so framing is used only if you switch to Grid, Featured or Slideshow.' ) } ) : null;
+		var panel = el( 'div', { class: 'wpp-fe', role: 'dialog', 'aria-modal': 'true', 'aria-label': t( 'framePhoto', 'Frame photo' ) }, [
+			el( 'h3', { class: 'wpp-fe-title', text: t( 'framePhoto', 'Frame photo' ) } ),
+			frameEl,
+			el( 'div', { class: 'wpp-fe-zoom' }, [ zoomOut, slider, zoomIn, resetBtn ] ),
+			el( 'p', { class: 'wpp-fe-hint', text: t( 'frameHint', 'Drag to move the photo. Zoom with the slider, the scroll wheel or a pinch.' ) } ),
+			note,
+			miniRow,
+			el( 'div', { class: 'wpp-fe-foot' }, [ cancelBtn, doneBtn ] ),
+		] );
+		host.appendChild( panel );
+
+		function geom() {
+			var r = frameEl.getBoundingClientRect();
+			var nw = img.naturalWidth || photo.w || 1, nh = img.naturalHeight || photo.h || 1;
+			var s = Math.max( r.width / nw, r.height / nh );
+			return { r: r, w: nw * s * st.zoom, h: nh * s * st.zoom };
+		}
+		function pan( dx, dy ) {
+			var g = geom(), ox = g.r.width - g.w, oy = g.r.height - g.h;
+			if ( ox < -0.5 ) st.x = clamp( ( st.x * ox + dx ) / ox, 0, 1 );
+			if ( oy < -0.5 ) st.y = clamp( ( st.y * oy + dy ) / oy, 0, 1 );
+			draw();
+		}
+		function zoomTo( z, px, py ) {
+			z = clamp( z, 1, ZOOM_MAX );
+			var g = geom();
+			if ( px == null ) { px = st.x * g.r.width; py = st.y * g.r.height; }
+			var u = ( px - st.x * ( g.r.width - g.w ) ) / g.w, v = ( py - st.y * ( g.r.height - g.h ) ) / g.h;
+			var w2 = g.w * z / st.zoom, h2 = g.h * z / st.zoom, ox = g.r.width - w2, oy = g.r.height - h2;
+			st.zoom = z;
+			if ( ox < -0.5 ) st.x = clamp( ( px - u * w2 ) / ox, 0, 1 );
+			if ( oy < -0.5 ) st.y = clamp( ( py - v * h2 ) / oy, 0, 1 );
+			draw();
+		}
+		function draw( animate ) {
+			frameEl.classList.toggle( 'is-animating', !! animate && ! reduce );
+			applyFrame( img, st );
+			minis.forEach( function ( m ) { applyFrame( m, st ); } );
+			slider.value = String( st.zoom );
+			resetBtn.disabled = isPlain( st );
+		}
+		var pts = {}, count = 0, pinch = null;
+		var local = function ( e ) { var r = frameEl.getBoundingClientRect(); return [ e.clientX - r.left, e.clientY - r.top ]; };
+		var two = function () { var k = Object.keys( pts ); return [ pts[ k[ 0 ] ], pts[ k[ 1 ] ] ]; };
+		frameEl.addEventListener( 'pointerdown', function ( e ) {
+			if ( e.button > 0 ) return;
+			try { frameEl.setPointerCapture( e.pointerId ); } catch ( x ) {}
+			if ( ! pts[ e.pointerId ] ) count++;
+			pts[ e.pointerId ] = local( e );
+			frameEl.classList.add( 'is-dragging' );
+			frameEl.classList.remove( 'is-animating' );
+			if ( count === 2 ) {
+				var p = two();
+				pinch = { d: Math.hypot( p[ 0 ][ 0 ] - p[ 1 ][ 0 ], p[ 0 ][ 1 ] - p[ 1 ][ 1 ] ) || 1, z: st.zoom, m: [ ( p[ 0 ][ 0 ] + p[ 1 ][ 0 ] ) / 2, ( p[ 0 ][ 1 ] + p[ 1 ][ 1 ] ) / 2 ] };
+			}
+		} );
+		frameEl.addEventListener( 'pointermove', function ( e ) {
+			var prev = pts[ e.pointerId ];
+			if ( ! prev ) return;
+			var now = local( e );
+			pts[ e.pointerId ] = now;
+			if ( pinch && count >= 2 ) {
+				var p = two(), m = [ ( p[ 0 ][ 0 ] + p[ 1 ][ 0 ] ) / 2, ( p[ 0 ][ 1 ] + p[ 1 ][ 1 ] ) / 2 ];
+				pan( m[ 0 ] - pinch.m[ 0 ], m[ 1 ] - pinch.m[ 1 ] );
+				pinch.m = m;
+				zoomTo( pinch.z * Math.hypot( p[ 0 ][ 0 ] - p[ 1 ][ 0 ], p[ 0 ][ 1 ] - p[ 1 ][ 1 ] ) / pinch.d, m[ 0 ], m[ 1 ] );
+			} else if ( ! pinch ) pan( now[ 0 ] - prev[ 0 ], now[ 1 ] - prev[ 1 ] );
+		} );
+		function up( e ) {
+			if ( pts[ e.pointerId ] ) { delete pts[ e.pointerId ]; count--; }
+			if ( count < 2 ) pinch = null;
+			if ( ! count ) frameEl.classList.remove( 'is-dragging' );
+		}
+		frameEl.addEventListener( 'pointerup', up );
+		frameEl.addEventListener( 'pointercancel', up );
+		frameEl.addEventListener( 'wheel', function ( e ) {
+			e.preventDefault();
+			var unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+			var p = local( e );
+			zoomTo( st.zoom * Math.exp( -e.deltaY * unit * ( e.ctrlKey ? 0.01 : 0.0015 ) ), p[ 0 ], p[ 1 ] );
+		}, { passive: false } );
+		var gz = 1;
+		frameEl.addEventListener( 'gesturestart', function ( e ) { e.preventDefault(); gz = st.zoom; } );
+		frameEl.addEventListener( 'gesturechange', function ( e ) { e.preventDefault(); var p = local( e ); zoomTo( gz * e.scale, p[ 0 ], p[ 1 ] ); } );
+		frameEl.addEventListener( 'keydown', function ( e ) {
+			var step = e.shiftKey ? 40 : 8;
+			var moves = { ArrowLeft: [ -step, 0 ], ArrowRight: [ step, 0 ], ArrowUp: [ 0, -step ], ArrowDown: [ 0, step ] };
+			if ( moves[ e.key ] ) pan( moves[ e.key ][ 0 ], moves[ e.key ][ 1 ] );
+			else if ( e.key === '+' || e.key === '=' ) { zoomTo( st.zoom * 1.1 ); draw( true ); }
+			else if ( e.key === '-' || e.key === '_' ) { zoomTo( st.zoom / 1.1 ); draw( true ); }
+			else if ( e.key === '0' ) reset();
+			else return;
+			e.preventDefault();
+		} );
+		slider.addEventListener( 'input', function () { zoomTo( +slider.value ); } );
+		zoomIn.addEventListener( 'click', function () { zoomTo( st.zoom * 1.2 ); draw( true ); } );
+		zoomOut.addEventListener( 'click', function () { zoomTo( st.zoom / 1.2 ); draw( true ); } );
+		function reset() { st.x = 0.5; st.y = 0.5; st.zoom = 1; draw( true ); }
+		resetBtn.addEventListener( 'click', reset );
+		function finish( save ) {
+			panel.remove();
+			o.onClose( save ? ( isPlain( st ) ? null : { x: st.x, y: st.y, zoom: st.zoom } ) : undefined );
+		}
+		cancelBtn.addEventListener( 'click', function () { finish( false ); } );
+		doneBtn.addEventListener( 'click', function () { finish( true ); } );
+		img.addEventListener( 'load', function () { draw(); } );
+		draw();
+		setTimeout( function () { frameEl.focus(); }, 30 );
+		return { cancel: function () { finish( false ); } };
+	}
+
 	function api( path ) {
 		if ( window.wp && wp.apiFetch ) return wp.apiFetch( { path: '/webphoto-gallery/v1' + path } );
 		return Promise.reject( new Error( 'wp.apiFetch missing' ) );
@@ -84,6 +257,8 @@
 			albumSort: store.get( 'albumSort', 'newest' ),
 			photoSort: opts.order === 'oldest' || opts.order === 'newest' ? opts.order : 'album',
 			picked: ( opts.photos || [] ).slice(),
+			framing: parseFraming( opts.framing ),
+			editor: null,
 			display: opts.display ? Object.assign( {}, DISPLAY_DEFAULTS, opts.display ) : null,
 		};
 		var lastFocus = document.activeElement;
@@ -106,7 +281,7 @@
 		document.addEventListener( 'keydown', onKey, true );
 
 		function onKey( e ) {
-			if ( e.key === 'Escape' ) { e.preventDefault(); e.stopPropagation(); close(); }
+			if ( e.key === 'Escape' ) { e.preventDefault(); e.stopPropagation(); if ( state.editor ) state.editor.cancel(); else close(); }
 			else if ( e.key === 'Tab' ) {
 				var f = Array.prototype.filter.call( dialog.querySelectorAll( 'button:not([disabled]), input, a[href], [tabindex="0"]' ), function ( n ) { return n.offsetParent !== null; } );
 				if ( ! f.length ) return;
@@ -125,7 +300,7 @@
 			var photos = state.mode === 'pick' ? state.picked.slice() : [];
 			if ( state.mode === 'pick' && ! photos.length ) return;
 			close();
-			if ( opts.onSelect ) opts.onSelect( { gallery: state.album.ref, photos: photos, title: state.album.title, order: state.photoSort, display: state.display } );
+			if ( opts.onSelect ) opts.onSelect( { gallery: state.album.ref, photos: photos, title: state.album.title, order: state.photoSort, display: state.display, framing: framingString( state.framing, photos ) } );
 		}
 		// "Layout & alignment": a fold-out row of menus; the summary line says what's chosen.
 		function displayPanel() {
@@ -184,6 +359,35 @@
 				link ? el( 'a', { class: 'button button-primary', href: link, target: '_blank', rel: 'noopener' }, [ t( 'openSettings', 'Open WebPhoto Gallery settings' ) ] ) : null,
 				retry ? el( 'button', { type: 'button', class: 'button', onclick: retry }, [ t( 'retry', 'Try again' ) ] ) : null,
 			] ) );
+		}
+
+		// An album card's cover, framed as in WebPhoto (coverFrame: [ x%, y%, zoom ]).
+		function coverImg( a ) {
+			var img = el( 'img', { src: a.cover, alt: '', loading: 'lazy' } );
+			var f = a.coverFrame;
+			return f && f.length === 3 ? applyFrame( img, { x: f[ 0 ] / 100, y: f[ 1 ] / 100, zoom: f[ 2 ] } ) : img;
+		}
+		// Pan and zoom one chosen photo, with the shape and layout the gallery uses.
+		function editFrame( id ) {
+			var p = state.byId[ id ];
+			if ( ! p || state.editor ) return;
+			var d = state.display || {};
+			dialog.classList.add( 'is-framing' );
+			state.editor = frameEditor( dialog, p, state.framing[ id ], {
+				shape: d.shape || opts.shape || '', layout: d.layout || opts.layout || 'grid',
+				onClose: function ( f ) {
+					state.editor = null;
+					dialog.classList.remove( 'is-framing' );
+					if ( f !== undefined ) {
+						if ( f ) state.framing[ id ] = f; else delete state.framing[ id ];
+						var scroll = body.scrollTop;
+						renderAlbum();
+						body.scrollTop = scroll;
+					}
+					var again = footLeft.querySelector( '[data-id="' + id + '"]' );
+					if ( again ) again.focus();
+				},
+			} );
 		}
 
 		/* ---------- Albums ---------- */
@@ -257,7 +461,7 @@
 						title: a.locked ? t( 'lockedHelp', 'This album has a password, so it can’t be shown on your site.' ) : null,
 						onclick: function () { showAlbum( a.ref, a ); },
 					}, [
-						el( 'span', { class: 'wpp-cover' }, [ a.cover ? el( 'img', { src: a.cover, alt: '', loading: 'lazy' } ) : el( 'span', { class: 'wpp-cover-blank', 'aria-hidden': 'true', text: a.locked ? '🔒' : '' } ) ] ),
+						el( 'span', { class: 'wpp-cover' }, [ a.cover ? coverImg( a ) : el( 'span', { class: 'wpp-cover-blank', 'aria-hidden': 'true', text: a.locked ? '🔒' : '' } ) ] ),
 						el( 'span', { class: 'wpp-card-title', text: a.title } ),
 						el( 'span', { class: 'wpp-card-meta', text: a.locked ? t( 'locked', 'Password protected' ) : meta.join( ' · ' ) } ),
 					] );
@@ -332,6 +536,7 @@
 				if ( p.video ) kids.push( el( 'span', { class: 'wpp-video', 'aria-hidden': 'true' } ) );
 				if ( state.mode === 'pick' ) {
 					kids.push( el( 'span', { class: 'wpp-check', 'aria-hidden': 'true', text: n >= 0 ? String( n + 1 ) : '' } ) );
+					if ( n >= 0 && ! isPlain( state.framing[ p.id ] ) ) kids.push( el( 'span', { class: 'wpp-framed-badge', title: t( 'framed', 'Framed' ), 'aria-hidden': 'true' } ) );
 					grid.appendChild( el( 'button', {
 						type: 'button', class: 'wpp-photo' + ( n >= 0 ? ' is-on' : '' ), 'aria-pressed': n >= 0 ? 'true' : 'false',
 						'aria-label': ( p.caption || t( 'photo', 'Photo' ) ) + ( n >= 0 ? ' (' + ( n + 1 ) + ')' : '' ),
@@ -368,7 +573,16 @@
 			var dragFrom = null;
 			state.picked.forEach( function ( id, i ) {
 				var p = state.byId[ id ];
-				var li = el( 'li', { draggable: 'true', class: 'wpp-tray-item', title: t( 'dragHelp', 'Drag to change the order' ) }, [ el( 'img', { src: p.thumb, alt: '' } ) ] );
+				// Click (or Enter) frames the photo; drag changes the order.
+				var framed = ! isPlain( state.framing[ id ] );
+				var thumb = el( 'img', { src: p.thumb, alt: '' } );
+				if ( framed ) applyFrame( thumb, state.framing[ id ] );
+				var btn = el( 'button', {
+					type: 'button', class: 'wpp-tray-btn' + ( framed ? ' is-framed' : '' ), 'data-id': id,
+					'aria-label': fmt( t( 'frameNth', 'Photo %1$s: adjust framing' ), i + 1 ) + ( framed ? ' (' + t( 'framed', 'Framed' ) + ')' : '' ),
+					onclick: function () { editFrame( id ); },
+				}, [ thumb ] );
+				var li = el( 'li', { draggable: 'true', class: 'wpp-tray-item', title: t( 'trayHelp', 'Click to adjust the framing. Drag to change the order.' ) }, [ btn ] );
 				li.addEventListener( 'dragstart', function ( e ) { dragFrom = i; li.classList.add( 'is-drag' ); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData( 'text/plain', id ); } catch ( x ) {} } );
 				li.addEventListener( 'dragend', function () { li.classList.remove( 'is-drag' ); } );
 				li.addEventListener( 'dragover', function ( e ) { e.preventDefault(); li.classList.add( 'is-over' ); } );
@@ -386,7 +600,7 @@
 				tray.appendChild( li );
 			} );
 			footLeft.appendChild( tray );
-			if ( n > 1 ) footLeft.appendChild( el( 'span', { class: 'wpp-tray-help', text: t( 'dragHelp', 'Drag to change the order' ) } ) );
+			footLeft.appendChild( el( 'span', { class: 'wpp-tray-help', text: n > 1 ? t( 'trayHelp', 'Click to adjust the framing. Drag to change the order.' ) : t( 'trayHelpOne', 'Click to adjust the framing.' ) } ) );
 		}
 
 		if ( opts.gallery ) showAlbum( opts.gallery ); else showAlbums();

@@ -50,13 +50,16 @@ function webphoto_gallery_rest_routes() {
 function webphoto_gallery_card( $a, $token, $kind ) {
 	$slug = ( isset( $a['visibility'] ) && 'public' === $a['visibility'] && ! empty( $a['slug'] ) ) ? (string) $a['slug'] : '';
 	$locked = ! empty( $a['locked'] ) || ! empty( $a['hasPassword'] );
+	$frame  = $locked ? null : webphoto_gallery_cover_frame( $a );
 	return array(
 		'ref'    => '' !== $slug ? $slug : 's:' . $token,
 		'kind'   => $kind,
 		'title'  => isset( $a['title'] ) ? (string) $a['title'] : '',
 		'count'  => isset( $a['count'] ) ? (int) $a['count'] : 0,
 		'range'  => webphoto_gallery_short_range( isset( $a['firstAt'] ) ? $a['firstAt'] : null, isset( $a['lastAt'] ) ? $a['lastAt'] : null ),
-		'cover'  => ( ! $locked && ! empty( $a['cover']['id'] ) ) ? webphoto_gallery_photo_url( $token, $a['cover'], 'thumb' ) : '',
+		'cover'  => ( ! $locked && ! empty( $a['cover']['id'] ) ) ? webphoto_gallery_photo_url( $token, $a['cover'], $frame && $frame[2] >= 1.25 ? 'preview' : 'thumb' ) : '',
+		// The cover's framing from WebPhoto: [ x%, y%, zoom ] or null.
+		'coverFrame' => $frame,
 		'locked' => $locked,
 		// Raw times (ms) so the picker can sort like WebPhoto does. Dates an album hides are null.
 		'firstAt'   => isset( $a['firstAt'] ) && is_numeric( $a['firstAt'] ) ? (float) $a['firstAt'] : null,
@@ -153,6 +156,7 @@ function webphoto_gallery_rest_album( WP_REST_Request $req ) {
 		$photos[] = array(
 			'id'      => (string) $p['id'],
 			'thumb'   => webphoto_gallery_photo_url( $token, $p, 'thumb' ),
+			'preview' => webphoto_gallery_photo_url( $token, $p, 'preview' ),
 			'video'   => isset( $p['type'] ) && 'video' === $p['type'],
 			'caption' => ! empty( $meta['caption'] ) && ! empty( $p['description'] ) ? (string) $p['description'] : '',
 			'w'       => isset( $p['width'] ) ? (int) $p['width'] : 0,

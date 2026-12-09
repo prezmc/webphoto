@@ -25,10 +25,13 @@
 		window.WebPhotoPicker.open( {
 			gallery: opts && opts.browse ? '' : a.gallery,
 			photos: a.photos || [],
+			framing: a.framing || '',
+			layout: a.layout,
+			shape: a.shape,
 			pick: !! ( opts && opts.pick ),
 			order: a.order,
 			onSelect: function ( r ) {
-				props.setAttributes( { gallery: r.gallery, photos: r.photos, albumTitle: r.title, order: r.order } );
+				props.setAttributes( { gallery: r.gallery, photos: r.photos, albumTitle: r.title, order: r.order, framing: r.framing || '' } );
 			},
 		} );
 	}
@@ -55,7 +58,7 @@
 						if ( link.trim() ) {
 							window.WebPhotoPicker.open( {
 								gallery: link.trim(),
-								onSelect: function ( r ) { props.setAttributes( { gallery: r.gallery, photos: r.photos, albumTitle: r.title, order: r.order } ); },
+								onSelect: function ( r ) { props.setAttributes( { gallery: r.gallery, photos: r.photos, albumTitle: r.title, order: r.order, framing: r.framing || '' } ); },
 							} );
 						}
 					},
@@ -100,8 +103,10 @@
 				)
 			);
 
+			var framed = a.framing ? String( a.framing ).split( ';' ).filter( Boolean ).length : 0;
 			var summary = n
 				? sprintf( _n( '%d chosen photo', '%d chosen photos', n, 'webphoto-gallery' ), n )
+					+ ( framed ? ' · ' + sprintf( _n( '%d framed', '%d framed', framed, 'webphoto-gallery' ), framed ) : '' )
 				: __( 'Whole album, including photos added later', 'webphoto-gallery' );
 
 			var controls = el(
@@ -115,7 +120,7 @@
 						c.Flex,
 						{ justify: 'flex-start', wrap: true },
 						el( c.Button, { variant: 'secondary', onClick: function () { pick( props, { pick: true } ); } }, n ? __( 'Change photos', 'webphoto-gallery' ) : __( 'Choose photos', 'webphoto-gallery' ) ),
-						n ? el( c.Button, { variant: 'tertiary', onClick: function () { props.setAttributes( { photos: [] } ); } }, __( 'Show whole album', 'webphoto-gallery' ) ) : null,
+						n ? el( c.Button, { variant: 'tertiary', onClick: function () { props.setAttributes( { photos: [], framing: '' } ); } }, __( 'Show whole album', 'webphoto-gallery' ) ) : null,
 						el( c.Button, { variant: 'tertiary', onClick: function () { pick( props, { browse: true } ); } }, __( 'Change album', 'webphoto-gallery' ) )
 					)
 				),

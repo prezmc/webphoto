@@ -12,6 +12,7 @@
 		"gallery": { "type": "string", "default": "" },
 		"albumTitle": { "type": "string", "default": "" },
 		"photos": { "type": "array", "items": { "type": "string" }, "default": [] },
+		"framing": { "type": "string", "default": "" },
 		"order": { "type": "string", "enum": [ "album", "oldest", "newest" ], "default": "album" },
 		"columns": { "type": "number", "default": 4 },
 		"size": { "type": "string", "enum": [ "small", "medium", "large", "full" ], "default": "full" },
