@@ -4,7 +4,7 @@ Tags: gallery, photos, album, lightbox, self-hosted
 Requires at least: 6.1
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.10.0
+Stable tag: 1.11.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -95,6 +95,9 @@ No. Showing it on your site would reveal photos the album's password is meant to
 Signed-in editors see a message explaining the problem (wrong address, album not shared, link expired). Visitors see nothing so a broken gallery doesn't clutter the page.
 
 == Changelog ==
+
+= 1.11.0 =
+* Works with WebPhoto's Analytics (Admin → Analytics): your WebPhoto server can now see which page of your site showed an album, and which photos visitors opened in the lightbox. Only the page's path is sent to your own WebPhoto server, never its query string or anything about the visitor. Album-list covers no longer count as the album being shown.
 
 = 1.10.0 =
 * Frame chosen photos: in the picker, click a chosen photo in the tray at the bottom to move it and zoom in or out (drag, slider, scroll wheel, trackpad or two-finger pinch, arrow keys and + / −). The framing is used by the Grid, Featured and Slideshow layouts and adapts to the photo shape you pick. It's saved with the gallery (`framing` in the shortcode).

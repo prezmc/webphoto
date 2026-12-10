@@ -8,8 +8,10 @@ import { photoSummary, photoDetails, sendDerivative, sendOriginal, sendCleanOrig
 import { albumJson, shareMeta, ALBUM_CREATOR, photoOrder } from './albums.js';
 import path from 'node:path';
 import { secureFor } from '../proxy.js';
+import { recordView, embedReferrer } from '../analytics.js';
 
 const r = Router();
+const hitLimiter = ipLimiter({ limit: 600, message: { error: 'Too many requests' } });
 const unlockLimiter = ipLimiter({ limit: 30, skipSuccessfulRequests: true, message: { error: 'Too many attempts. Try again later.' } });
 
 const ALBUM_COLS = `a.*, COALESCE(u.display_name, 'Shared library') AS owner_name,
@@ -77,6 +79,37 @@ function publicPhoto(a, p, { details = false } = {}) {
 const downloadName = (a, p, i) => (shareMeta(a).filename ? p.filename
   : `photo-${String(i ?? p.id).padStart(i == null ? 0 : 3, '0')}${path.extname(p.filename || '').toLowerCase()}`);
 
+/**
+ * An album's photos loaded by a page on another website (the WordPress plugin): the album was
+ * shown there. Album-card covers (card=1) aren't counted: they only link to the album.
+ */
+function recordEmbed(req, a) {
+  if (a.share_password_hash || req.query.card === '1') return;
+  const ref = embedReferrer(req);
+  if (ref) recordView(req, { kind: 'embed', albumId: a.id, source: 'embed', refHost: ref.host, refPath: ref.path });
+}
+
+/**
+ * Page views from WebPhoto's own public pages: { kind: album | photo | explore, token, photoId, ref, internal }.
+ * ref is the page the visitor arrived from (document.referrer); internal means they clicked through
+ * from another WebPhoto page (e.g. the gallery list). Always answers 204, so it says nothing about albums.
+ */
+r.post('/analytics', hitLimiter, (req, res) => {
+  res.status(204).end();
+  const b = req.body || {};
+  const ref = typeof b.ref === 'string' ? b.ref.slice(0, 500) : null;
+  const source = b.internal ? 'internal' : null;
+  try {
+    if (b.kind === 'explore') return recordView(req, { kind: 'explore', ref, source });
+    if (b.kind !== 'album' && b.kind !== 'photo') return;
+    const a = loadShare(String(b.token || ''));
+    if (!isUnlocked(req, a)) return;
+    if (b.kind === 'album') return recordView(req, { kind: 'album', albumId: a.id, ref, source });
+    const p = sharedPhoto(a, String(b.photoId || ''));
+    recordView(req, { kind: 'photo', albumId: a.id, photoId: p.id, ref, source });
+  } catch { /* unknown or expired album: ignore */ }
+});
+
 r.get('/explore', (_req, res) => {
   const rows = db.prepare(`SELECT ${ALBUM_COLS} FROM albums a ${ALBUM_CREATOR}
     WHERE a.visibility = 'public' AND a.share_token IS NOT NULL AND (a.share_expires_at IS NULL OR a.share_expires_at > ?)
@@ -131,7 +164,19 @@ r.get('/albums/:token/photos/:id/img/:variant', async (req, res) => {
   if (req.params.variant === 'base') throw httpError(404, 'Not found');
   const p = sharedPhoto(a, req.params.id);
   allowEmbed(res, a);
+  recordEmbed(req, a);
   await sendDerivative(req, res, p, req.params.variant, a.share_password_hash ? 'private, max-age=3600' : 'public, max-age=3600');
+});
+
+/** The WordPress lightbox showed this photo: a tiny image beacon, so it works from any site without CORS. */
+r.get('/albums/:token/photos/:id/seen', (req, res) => {
+  res.set({ 'Cross-Origin-Resource-Policy': 'cross-origin', 'Cache-Control': 'no-store' });
+  try {
+    const a = loadShare(req.params.token);
+    const ref = !a.share_password_hash && embedReferrer(req);
+    if (ref) recordView(req, { kind: 'photo', albumId: a.id, photoId: sharedPhoto(a, req.params.id).id, source: 'embed', refHost: ref.host, refPath: ref.path });
+  } catch { /* unknown album or photo: say nothing */ }
+  res.status(204).end();
 });
 
 r.get('/albums/:token/photos/:id/video', async (req, res) => {
@@ -155,6 +200,9 @@ r.get('/albums/:token/photos/:id/original', async (req, res) => {
   requireUnlocked(req, a);
   if (!a.allow_download) throw httpError(403, 'Downloads are disabled for this album');
   const p = sharedPhoto(a, req.params.id);
+  // Downloads from another site (the WordPress lightbox) say which site; from WebPhoto's own pages, no referrer.
+  const site = embedReferrer(req);
+  recordView(req, { kind: 'download', albumId: a.id, photoId: p.id, ...(site ? { source: 'embed', refHost: site.host, refPath: site.path } : { source: 'internal' }) });
   // Hidden location or edits: send the edited photo without metadata instead of the raw file.
   if (!shareMeta(a).location || p.edits) return sendCleanOriginal(res, { ...p, filename: downloadName(a, p) }, { stripLocation: !shareMeta(a).location });
   await sendOriginal(res, { ...p, filename: downloadName(a, p) });
@@ -166,6 +214,7 @@ r.get('/albums/:token/zip', async (req, res) => {
   if (!a.allow_download) throw httpError(403, 'Downloads are disabled for this album');
   const photos = db.prepare(`SELECT p.* FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
     WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY p.taken_at ASC, p.id ASC`).all(a.id);
+  recordView(req, { kind: 'zip', albumId: a.id, source: 'internal' });
   await sendZip(res, photos.map((p, i) => ({ ...p, filename: downloadName(a, p, i + 1) })), `${a.title}.zip`);
 });
 

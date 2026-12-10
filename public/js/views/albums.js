@@ -247,7 +247,7 @@ export async function albumView(ctx, id) {
         owner ? h('button.btn.primary', { onClick: () => shareAlbumDialog(album, { onChange: drawBadge }) }, icon('share'), 'Share') : null,
         moreBtn),
       titleEl, descEl,
-      h('div.meta', countEl, visBadge, !owner ? h('span', `Shared by ${album.ownerName}`) : null)),
+      h('div.meta', countEl, visBadge, !owner ? h('span', `Shared by ${album.ownerName}`) : null, viewsBadge(album.views))),
     grid.photos.length ? null : h('div.empty', h('div.art', icon('image_plus')), h('h2', 'This album is empty'),
       h('p', canAdd ? 'Add photos from your library or drop new ones here.' : 'Nothing has been added yet.'),
       canAdd ? h('div.row', h('button.btn.primary', { onClick: addPhotos }, icon('image_plus'), 'Select photos'), h('button.btn', { onClick: () => pickFiles({ albumId: album.id }) }, icon('upload'), 'Upload')) : null),
@@ -341,4 +341,15 @@ export async function albumView(ctx, id) {
   const off = onUploaded((photo, info) => { if (info?.batchDone) ctx.reload(); });
   ctx.onCleanup(() => { grid.destroy(); off(); });
   ctx.onKey = (e) => { if (e.key === 'Escape' && grid.selected.size) { grid.clearSelection(); return true; } return false; };
+}
+
+/** Admins: how often visitors viewed this album, linking to Admin → Analytics. */
+function viewsBadge(v) {
+  if (!v) return null;
+  const a = v.allTime, m = v.last30;
+  const total = a.album + a.photo + a.embed;
+  const tip = [`Last 30 days: ${m.album} page views, ${m.photo} photos opened, ${m.embed} website showings, ${m.downloads} downloads`,
+    `All time: ${a.album} page views, ${a.photo} photos opened, ${a.embed} website showings, ${a.downloads} downloads`].join('\n');
+  return h('a.row', { href: '/admin?tab=analytics', 'data-link': '', title: tip, style: { gap: '4px', color: 'inherit' } },
+    icon('eye'), `${(m.album + m.photo + m.embed).toLocaleString()} visitor views in 30 days`, h('span.muted', ` · ${total.toLocaleString()} all time`));
 }

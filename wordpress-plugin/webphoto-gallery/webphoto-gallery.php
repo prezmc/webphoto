@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       WebPhoto Gallery
  * Description:       Show public and link-shared WebPhoto albums on your site as a photo grid with a lightbox. Shortcodes [webphoto] and [webphoto_galleries], and a block.
- * Version:           1.10.0
+ * Version:           1.11.0
  * Requires at least: 6.1
  * Requires PHP:      7.4
  * Author:            WebPhoto
@@ -16,7 +16,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WEBPHOTO_GALLERY_VERSION', '1.10.0' );
+define( 'WEBPHOTO_GALLERY_VERSION', '1.11.0' );
+// Photos tell your WebPhoto server which page showed them (the path, never the query string),
+// so its Analytics can list the pages. Browsers otherwise send only the site's address.
+define( 'WEBPHOTO_GALLERY_REFERRER', ' referrerpolicy="no-referrer-when-downgrade"' );
 define( 'WEBPHOTO_GALLERY_FILE', __FILE__ );
 define( 'WEBPHOTO_GALLERY_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WEBPHOTO_GALLERY_URL', plugin_dir_url( __FILE__ ) );

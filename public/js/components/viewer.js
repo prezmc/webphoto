@@ -122,6 +122,7 @@ export function openViewer(opts) {
     liveCompat = false;
     liveVid.removeAttribute('src'); delete liveVid.dataset.src;
     title.textContent = p.filename || '';
+    try { opts.onShow?.(p); } catch {}
     // Progressive: thumbnail first (already cached), then the preview.
     img.style.opacity = '1';
     img.classList.remove('hidden');
@@ -298,6 +299,12 @@ export function openViewer(opts) {
     if (d.ownerName) row('user', d.isOwner ? `Added by ${d.ownerName}` : `Shared by ${d.ownerName}`);
     if (d.uploadedAt) row('upload', 'Uploaded', realDate(d.uploadedAt));
     if (d.path) row('server', 'Stored on NAS', d.path);
+    // Admins: how often visitors (not signed in) opened this photo, on shared albums and websites.
+    if (d.views && mode !== 'public') {
+      const v = d.views;
+      row('eye', `Opened ${v.allTime.photo.toLocaleString()} ${v.allTime.photo === 1 ? 'time' : 'times'} by visitors`,
+        [`${v.last30.photo.toLocaleString()} in the last 30 days`, v.allTime.downloads ? `${v.allTime.downloads.toLocaleString()} downloads` : null, v.enabled ? null : 'analytics is off'].filter(Boolean).join(' · '));
+    }
 
     let desc = null;
     if (owner) desc = captionBox(p, d);

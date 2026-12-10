@@ -10,6 +10,14 @@ RUN build-libvips.sh && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && build-sharp.sh
 
+# ---- country database for visitor analytics (DB-IP Lite, CC BY 4.0) ----
+# Downloaded fresh on every build (the build date busts the cache); optional: a failed
+# download only means no countries in Admin → Analytics.
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS geo
+ARG WEBPHOTO_BUILD_DATE=
+COPY docker/fetch-geoip.mjs /fetch-geoip.mjs
+RUN mkdir -p /geo && echo "build ${WEBPHOTO_BUILD_DATE}" && node /fetch-geoip.mjs /geo/dbip-country-lite.mmdb
+
 # ---- runtime ----
 FROM node:22-bookworm-slim
 # cifs-utils: optional in-container SMB mount (see docker-compose.smb-direct.yml)
@@ -48,6 +56,9 @@ VOLUME ["/cache", "/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
+
+# Country database (changes every build, so it comes late to keep the layers above cached).
+COPY --from=geo /geo/ /usr/share/webphoto/
 
 # Build identity, set by CI (last so it doesn't invalidate cached layers).
 ARG WEBPHOTO_COMMIT=dev

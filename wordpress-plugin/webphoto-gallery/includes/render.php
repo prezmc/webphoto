@@ -316,7 +316,7 @@ function webphoto_gallery_render_album( $atts, $as_block = false ) {
 
 		$frame    = $picked && isset( $framing[ (string) $p['id'] ] ) ? $framing[ (string) $p['id'] ] : null;
 
-		$img = '<img src="' . esc_url( webphoto_gallery_photo_url( $token, $p, 'thumb' ) ) . '" alt="' . esc_attr( $alt ) . '" loading="lazy" decoding="async"' . webphoto_gallery_frame_attrs( $frame );
+		$img = '<img src="' . esc_url( webphoto_gallery_photo_url( $token, $p, 'thumb' ) ) . '" alt="' . esc_attr( $alt ) . '" loading="lazy" decoding="async"' . WEBPHOTO_GALLERY_REFERRER . webphoto_gallery_frame_attrs( $frame );
 		if ( $w > 0 && $h > 0 ) {
 			$img .= ' width="' . $w . '" height="' . $h . '"' . webphoto_gallery_srcset( $token, $p, $w, $h, $columns, $tile, ! in_array( $layout, array( 'masonry', 'column' ), true ), $frame ? $frame[2] : 1 );
 		}
@@ -335,6 +335,7 @@ function webphoto_gallery_render_album( $atts, $as_block = false ) {
 			} else {
 				$href  = webphoto_gallery_photo_url( $token, $p, $is_video ? 'video' : 'preview' );
 				$attrs = ' data-type="' . ( $is_video ? 'video' : 'photo' ) . '"';
+				$attrs .= ' data-seen="' . esc_url( webphoto_gallery_photo_url( $token, $p, 'seen' ) ) . '"';
 				if ( '' !== $caption ) {
 					$attrs .= ' data-caption="' . esc_attr( $caption ) . '"';
 				}
@@ -409,7 +410,7 @@ function webphoto_gallery_list_shortcode( $atts ) {
 		if ( ! empty( $a['cover']['id'] ) ) {
 			// The cover as framed in WebPhoto; a zoomed-in cover needs the larger image to stay sharp.
 			$frame  = webphoto_gallery_cover_frame( $a );
-			$html  .= '<span class="webphoto-albums__cover"><img src="' . esc_url( webphoto_gallery_photo_url( $a['token'], $a['cover'], $frame && $frame[2] >= 1.25 ? 'preview' : 'thumb' ) ) . '" alt="" loading="lazy" decoding="async"' . webphoto_gallery_frame_attrs( $frame ) . '></span>';
+			$html  .= '<span class="webphoto-albums__cover"><img src="' . esc_url( webphoto_gallery_photo_url( $a['token'], $a['cover'], $frame && $frame[2] >= 1.25 ? 'card-preview' : 'card' ) ) . '" alt="" loading="lazy" decoding="async"' . webphoto_gallery_frame_attrs( $frame ) . '></span>';
 		} else {
 			$html .= '<span class="webphoto-albums__cover webphoto-albums__blank" aria-hidden="true"></span>';
 		}

@@ -77,6 +77,7 @@
 			media.src = a.href;
 		}
 		stage.appendChild(media);
+		seen(a);
 		captionEl.textContent = d.caption || '';
 		var sub = [d.date, d.filename].filter(Boolean).join(' · ');
 		subEl.textContent = sub;
@@ -86,6 +87,16 @@
 		// Warm the next photo.
 		var n = items[(index + 1) % items.length];
 		if (n && n !== a && n.dataset.type !== 'video') { var pre = new Image(); pre.src = n.href; }
+	}
+
+	/* Tell WebPhoto this photo was looked at (its visitor analytics): a tiny image request, once per photo per page. */
+	function seen(a) {
+		var u = a.dataset.seen;
+		if (!u || a.dataset.seenSent) return;
+		a.dataset.seenSent = '1';
+		var b = new Image();
+		b.referrerPolicy = 'no-referrer-when-downgrade';
+		b.src = u;
 	}
 
 	function go(step) {

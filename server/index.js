@@ -26,6 +26,8 @@ import peopleRoutes from './routes/people.js';
 import duplicateRoutes from './routes/duplicates.js';
 import tagRoutes from './routes/tags.js';
 import keyRoutes from './routes/keys.js';
+import analyticsRoutes from './routes/analytics.js';
+import { rollupAnalytics, flushAnalytics } from './analytics.js';
 import { startSidecarWriter } from './xmp.js';
 import { startHasher } from './duplicates.js';
 import { pairExisting } from './live.js';
@@ -92,6 +94,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/photos', photoRoutes);
 app.use('/api/albums', albumRoutes);
 app.use('/api/public', publicRoutes);
+app.use('/api/admin/analytics', analyticsRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/locked', lockedRoutes);
 app.use('/api/memories', memoryRoutes);
@@ -145,6 +148,7 @@ async function maintenance() {
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now());
     pruneThrottle();
     db.prepare('DELETE FROM audit_log WHERE at < ?').run(now() - 180 * 86400000);
+    rollupAnalytics();
     const tmp = path.join(config.cacheDir, 'tmp');
     for (const f of await fsp.readdir(tmp)) {
       const st = await fsp.stat(path.join(tmp, f)).catch(() => null);
@@ -175,5 +179,5 @@ const server = app.listen(config.port, config.host, () => {
   console.log(`  storage: ${config.storageRoot}  cache: ${config.cacheDir}  data: ${config.dataDir}`);
 });
 for (const sig of ['SIGTERM', 'SIGINT']) {
-  process.on(sig, () => { server.close(() => { db.close(); process.exit(0); }); setTimeout(() => process.exit(0), 5000).unref(); });
+  process.on(sig, () => { flushAnalytics(); server.close(() => { db.close(); process.exit(0); }); setTimeout(() => process.exit(0), 5000).unref(); });
 }

@@ -1,6 +1,6 @@
 // Pages that work without signing in: shared album links and the public gallery.
 import { h, icon, toastError, plural, dateRange, downloadUrl, initials } from '../ui.js';
-import { get, post, shareUrls } from '../api.js';
+import { get, post, shareUrls, track, renamedLanding } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
 import { coverImg } from '../cover.js';
@@ -28,12 +28,17 @@ export async function shareView(root, app, token, slug) {
   }
   const { album, photos } = data;
   // Old token links to a public gallery show its readable address instead.
-  if (album.slug && location.pathname !== `/g/${album.slug}`) history.replaceState(null, '', `/g/${album.slug}`);
+  if (album.slug && location.pathname !== `/g/${album.slug}`) {
+    renamedLanding(location.pathname, `/g/${album.slug}`);
+    history.replaceState(null, '', `/g/${album.slug}`);
+  }
+  if (!app.user) track('album', { token });
   document.title = `${album.title} · ${app.appName}`;
   const urls = shareUrls(token);
   const grid = new PhotoGrid({
     urls, grouped: false, selectable: false, showFavorites: false,
-    onOpen: (i) => openViewer({ photos: grid.photos, index: i, urls, mode: 'public', allowDownload: album.allowDownload }),
+    onOpen: (i) => openViewer({ photos: grid.photos, index: i, urls, mode: 'public', allowDownload: album.allowDownload,
+      onShow: app.user ? null : (p) => track('photo', { token, photoId: p.id }) }),
   });
   // Photos come in the album's own order (arranged by hand, or oldest first).
   photos.forEach((p, i) => { p.pos = i; });
@@ -80,6 +85,7 @@ export async function exploreView(root, app, { home = false } = {}) {
   if (home && !albums.length) { window.dispatchEvent(new CustomEvent('wp:navigate', { detail: '/login' })); return; }
   const main = h('main.public-main');
   root.append(h('div', topbar(app, app.user), main));
+  if (!app.user) track('explore');
   main.append(h('div.page-head', h('div.grow', h('h1', home ? 'Galleries' : 'Public galleries'), h('p', 'Photo galleries shared on this server.'))));
   try {
     if (!albums.length) {

@@ -5,11 +5,12 @@ import { planImport } from '../takeout-plan.js';
 import { watchNasImport, onImportChange } from '../import-tracker.js';
 import { THEMES } from '../themes.js';
 import { themePreview } from './settings.js';
+import { analyticsTab } from './analytics.js';
 
 export async function adminView(ctx) {
   let tab = new URLSearchParams(location.search).get('tab') || (location.hash === '#watch' ? 'library' : 'overview');
   const body = h('div');
-  const seg = h('div.seg', [['overview', 'Overview'], ['users', 'Users'], ['library', 'Import'], ['security', 'Security'], ['audit', 'Audit log']].map(([k, l]) =>
+  const seg = h('div.seg', [['overview', 'Overview'], ['users', 'Users'], ['library', 'Import'], ['analytics', 'Analytics'], ['security', 'Security'], ['audit', 'Audit log']].map(([k, l]) =>
     h('button', { class: tab === k ? 'on' : '', onClick: (e) => { tab = k; history.replaceState(null, '', `/admin?tab=${k}`); for (const b of seg.children) b.classList.toggle('on', b === e.currentTarget); draw(); } }, l)));
   ctx.content.append(h('div.page-head', h('div.grow', h('h1', 'Administration'), h('p', 'Storage, caching, users and security.')), seg), body);
   let timer = null, takeoutTimer = null, runsTimer = null;
@@ -24,6 +25,7 @@ export async function adminView(ctx) {
       if (tab === 'overview') await overview();
       else if (tab === 'users') await users();
       else if (tab === 'library') await importTab();
+      else if (tab === 'analytics') await analyticsTab(body);
       else if (tab === 'security') await securityTab();
       else await auditTab();
     } catch (e) { body.replaceChildren(h('p.muted', e.message)); }

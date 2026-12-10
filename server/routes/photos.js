@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config.js';
 import { db, now, audit, httpError } from '../db.js';
+import { viewCounts } from '../analytics.js';
 import { requireAuth } from '../auth.js';
 import { requireWritable } from '../storage.js';
 import { render, FORMATS, parseEdits, autoEnhance } from '../imaging.js';
@@ -321,7 +322,16 @@ r.get('/:id', (req, res) => {
   const details = photoDetails(p, { publicView: !isOwner });
   const people = isOwner ? db.prepare(`SELECT DISTINCT pe.id, pe.name FROM faces f JOIN people pe ON pe.id = f.person_id
     WHERE f.photo_id = ? AND pe.hidden = 0 ORDER BY pe.name IS NULL, pe.name`).all(p.id) : [];
-  res.json({ photo: { ...details, albums, people, tags: isOwner ? tagsOf(p.id) : [], ownerName: owner?.display_name, isOwner } });
+  // Admins see how often visitors opened this photo (public albums and websites).
+  // Only for photos visitors can reach (in a shared album) or have seen before.
+  let views;
+  if (req.user.role === 'admin' && !req.apiKey) {
+    const v = viewCounts({ photoId: p.id });
+    const shared = db.prepare(`SELECT 1 FROM album_photos ap JOIN albums a ON a.id = ap.album_id
+      WHERE ap.photo_id = ? AND a.visibility IN ('link', 'public') LIMIT 1`).get(p.id);
+    if (shared || v.allTime.photo || v.allTime.downloads) views = v;
+  }
+  res.json({ photo: { ...details, albums, people, tags: isOwner ? tagsOf(p.id) : [], ownerName: owner?.display_name, isOwner, views } });
 });
 
 r.patch('/:id', (req, res) => {

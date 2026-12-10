@@ -343,6 +343,12 @@ function webphoto_gallery_photo_url( $token, $photo, $what ) {
 			return $base . '/video';
 		case 'original':
 			return $base . '/original';
+		case 'seen': // the lightbox showed this photo (WebPhoto's visitor analytics)
+			return $base . '/seen';
+		case 'card': // an album card's cover: not counted as the album being shown
+			return $base . '/img/thumb?v=' . rawurlencode( (string) ( isset( $photo['version'] ) ? $photo['version'] : 0 ) ) . '&card=1';
+		case 'card-preview':
+			return $base . '/img/preview?v=' . rawurlencode( (string) ( isset( $photo['version'] ) ? $photo['version'] : 0 ) ) . '&card=1';
 		default: // thumb, preview, full
 			return $base . '/img/' . $what . '?v=' . rawurlencode( (string) ( isset( $photo['version'] ) ? $photo['version'] : 0 ) );
 	}

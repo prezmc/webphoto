@@ -802,3 +802,49 @@ body.dragging-photos, body.dragging-photos * { cursor: grabbing !important; user
 .tp-text { display: flex; flex-direction: column; gap: 3px; padding: 0 4px; }
 .tp-text b { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .tp-text > span { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+
+/* ---- Admin → Analytics ---- */
+.an-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.an-custom { gap: 6px; }
+.an-date { width: auto; padding-top: 6px; padding-bottom: 6px; }
+.an-note { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--accent-soft); }
+.an-delta { font-variant-numeric: tabular-nums; }
+.seg.sm button { padding: 4px 11px; font-size: 13px; }
+.an-plot { position: relative; height: 220px; margin: 8px 0 0 44px; }
+.an-grid { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
+.an-grid > div { position: relative; border-top: 1px solid var(--border); height: 0; }
+.an-grid > div:last-child { border-top-color: var(--muted); opacity: .6; }
+.an-grid span { position: absolute; right: calc(100% + 8px); top: -8px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.an-bars { position: absolute; inset: 0; display: flex; align-items: flex-end; }
+.an-col { flex: 1; height: 100%; display: flex; align-items: flex-end; min-width: 0; cursor: default; }
+.an-bar { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; transition: opacity .12s; }
+.an-bars:hover .an-col:not(:hover) .an-bar { opacity: .45; }
+.an-tip { position: absolute; top: -6px; transform: translate(-50%, -100%); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); border-radius: var(--radius-sm); padding: 8px 10px; font-size: 12.5px; white-space: nowrap; pointer-events: none; z-index: 2; }
+.an-x { position: relative; height: 16px; margin: 6px 0 0 44px; font-size: 11px; color: var(--muted); }
+.an-x span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.an-x span:first-child { transform: none; }
+.an-table { max-height: 300px; overflow: auto; margin-top: 8px; }
+.tbl th.num, .tbl td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.an-scroll { overflow-x: auto; }
+.an-albums td { padding: 9px 12px; }
+.an-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.an-photo { position: relative; aspect-ratio: 1; border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-2); color: inherit; }
+.an-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.an-photo .ph { width: 100%; height: 100%; display: grid; place-items: center; color: var(--muted); }
+.an-rank { position: absolute; top: 6px; left: 6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 99px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 11px; font-weight: 650; display: grid; place-items: center; }
+.an-count { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 4px; align-items: center; padding: 14px 7px 5px; color: #fff; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; background: linear-gradient(transparent, rgba(0, 0, 0, .6)); }
+.an-count .icon { width: 13px; height: 13px; }
+.an-list { display: flex; flex-direction: column; gap: 4px; }
+.an-item { position: relative; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; overflow: hidden; }
+.an-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-soft); border-radius: 8px; }
+.an-label { position: relative; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.an-n { position: relative; font-variant-numeric: tabular-nums; font-weight: 600; }
+.irow .views-note { color: var(--muted); }
+@media (max-width: 760px) { .an-plot, .an-x { margin-left: 36px; } }
+.stats.an-stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.an-stats .stat { padding: 16px; }
+.seg.sm { flex-wrap: wrap; max-width: 100%; border-radius: 14px; }
+.an-filters .seg { max-width: 100%; overflow-x: auto; }
+.grid-2 > * { min-width: 0; }
+.page-head > .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.page-head > .seg button { flex-shrink: 0; }

@@ -33,6 +33,7 @@ browsing stays fast even when the NAS is slow (or briefly offline).
 | **Auto-enhance** | One click picks brightness, contrast, warmth and saturation from the photo's histogram; it stays an ordinary, revertible edit |
 | **Phone backup** | WebDAV endpoint (`/dav`) with per-device app passwords for automatic background backup apps, browser backup of a folder with skip-already-uploaded, an installable PWA that accepts photos from the share sheet, and auto-import of watched NAS folders |
 | **Admin** | NAS health (online, read-only or offline, free space), cache stats and clear, user management (roles, disable, reset password or two-step sign-in), Security tab (two-step policy, blocked sign-in attempts, proxy/IP check), in-place import of photos already on the NAS, audit log |
+| **Analytics** | **Admin → Analytics** shows what visitors look at: views of public and link-shared albums, the gallery list, photos opened, downloads, and albums shown on other websites through the WordPress plugin (with the site and page). It shows views over time, the most-opened photos and albums, where visitors came from (direct, search, social media, other sites), devices and countries. Admins also see view counts on album pages and in a photo's Info panel. Everything stays on your server: no tracking scripts, and no IP addresses stored. See [Visitor analytics](#visitor-analytics). |
 | **Look** | Four themes, each with light and dark modes (following the system setting) and responsive down to phone size: **Classic** (the original look, and the default), **Lumen** (quiet monochrome), **Gallery** (editorial, serif titles on warm paper) and **Darkroom** (cinematic, bigger photos on near-black). Each person picks theirs in Settings and it follows them to every device; light or dark is per device. Admins set the default theme (Admin → Overview), which visitors to public albums and galleries also see. A theme is one small stylesheet loaded only when in use, applied in the page HTML so there's no flash |
 
 ## Architecture
@@ -178,6 +179,7 @@ All settings are environment variables; see `.env.example`.
 | `TRASH_DAYS` | `30` | Auto-purge of trashed photos |
 | `SESSION_DAYS` | `30` | Sliding session lifetime |
 | `TRUST_PROXY` | `false` | Trusted reverse proxies (hop count, `true`, or IPs/subnets). Overrides **Admin → Security**, where you can set it without a restart |
+| `GEOIP_DB` | *(bundled)* | Country database for visitor analytics, in MaxMind `.mmdb` format. The Docker image includes DB-IP Lite, downloaded at build time; without one, analytics show no countries |
 | `COOKIE_SECURE` | `false` | Force Secure cookies and HSTS on every visit. Otherwise they're on for HTTPS visits only |
 | `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGINS` | empty (from the request) | Passkey site name and allowed origins, for apps reached under several names |
 | `APP_SECRET` | generated | Signs share-unlock cookies (stored in `/data/secret.key` otherwise) |
@@ -404,6 +406,18 @@ The **WebPhoto Gallery** WordPress plugin puts your public and link-shared album
 3. **Settings → WebPhoto Gallery**: type your WebPhoto address.
 
 Then add the **WebPhoto Gallery** block to a page and click **Choose from WebPhoto**. Details are in [wordpress-plugin](wordpress-plugin/).
+
+## Visitor analytics
+
+**Admin → Analytics** counts what people who aren't signed in see; your own and your family's browsing is never recorded.
+
+- **What counts:** opening a public or link-shared album, the public gallery list, opening a photo in the viewer, downloads, and albums shown on another website with the WordPress plugin (1.11.0 or later adds the page and which photos were opened in its lightbox).
+- **Where from:** the site that linked to WebPhoto (search engines and social media are grouped), the embedding website and page, the device type, and the country. Countries come from the DB-IP Lite database bundled in the image ([CC BY 4.0](https://db-ip.com)) and are looked up on your server.
+- **Privacy:** no IP addresses are stored. A visitor is a hash of their address and browser, with a salt that changes daily and is then thrown away. They can be counted once a day but not followed across days. Browsers that send Do Not Track or Global Privacy Control are counted as a view, with no other details kept. Bots and link previews are ignored. Only admins can see analytics.
+- **Retention:** detailed events are kept for 90 days by default (adjustable). After that they're folded into daily totals per photo, album and source. You can turn analytics off or delete all of it in the same tab.
+- **Speed:** views are written in batches in the background and never slow a page down.
+
+Browsers cache embedded thumbnails for an hour, so a visitor reloading a WordPress page within the hour isn't counted twice.
 
 ## Faces, map and privacy
 

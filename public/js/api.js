@@ -65,3 +65,22 @@ export const shareUrls = (token) => ({
   video: (p, compat) => `/api/public/albums/${token}/photos/${p.id}/video${compat ? '?compat=1' : ''}`,
   live: (p, compat) => `/api/public/albums/${token}/photos/${p.id}/live${compat ? '?compat=1' : ''}`,
 });
+
+/**
+ * Usage analytics for visitors (not signed in) on public pages: a small fire-and-forget POST.
+ * "Where from" is the page the visitor arrived from when they first opened WebPhoto; later
+ * pages they click through to count as coming from within WebPhoto.
+ */
+const landing = { path: location.pathname, ref: document.referrer || '' };
+/** The address bar changed without a click (e.g. /s/<token> → /g/<name>): still the landing page. */
+export function renamedLanding(from, to) { if (landing.path === from) landing.path = to; }
+export function track(kind, extra = {}) {
+  try {
+    const internal = location.pathname !== landing.path;
+    fetch('/api/public/analytics', {
+      method: 'POST', keepalive: true, credentials: 'same-origin',
+      headers: { 'X-WebPhoto': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, ...extra, ref: internal ? null : landing.ref, internal }),
+    }).catch(() => {});
+  } catch { /* never let analytics break a page */ }
+}

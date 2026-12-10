@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { db, now, newId, audit, httpError } from '../db.js';
+import { viewCounts, hadVisitors } from '../analytics.js';
 import { requireAuth, hashPassword } from '../auth.js';
 import { photoSummary, getViewablePhoto, sendZip } from '../library.js';
 import { LIB } from '../shared-library.js';
@@ -184,7 +185,9 @@ r.get('/:id', (req, res) => {
     WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY ${photoOrder(a)}`).all(req.user.id, a.id);
   const activity = db.prepare('SELECT COUNT(*) AS n FROM comments WHERE album_id = ?').get(a.id).n;
   res.json({
-    album: { ...albumJson(a, role), commentCount: activity },
+    album: { ...albumJson(a, role), commentCount: activity,
+      // Admins see how often visitors viewed a shared album.
+      views: req.user.role === 'admin' && !req.apiKey && (a.visibility === 'link' || a.visibility === 'public' || hadVisitors(a.id)) ? viewCounts({ albumId: a.id }) : undefined },
     photos: photos.map((p) => ({ ...photoSummary(p), addedBy: p.added_by, addedAt: p.added_at, likes: p.like_count, liked: !!p.liked, comments: p.comment_count })),
   });
 });
