@@ -102,7 +102,7 @@ export function libraryView(ctx, view, q = '', opts = {}) {
     } catch (e) { if (mine === gen) { toastError(e); done = true; } } finally {
       loading = false;
       more.classList.toggle('hidden', done);
-      if (!done && sentinel.getBoundingClientRect().top < ctx.main.clientHeight + 1200) load();
+      if (!done && sentinel.getBoundingClientRect().top < ctx.main.clientHeight + 2500) load();
     }
   }
   function reload() {
@@ -113,7 +113,7 @@ export function libraryView(ctx, view, q = '', opts = {}) {
     grid.render(); load();
   }
 
-  const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && load(), { root: ctx.main, rootMargin: '1200px' });
+  const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && load(), { root: ctx.main, rootMargin: '2500px' });
   io.observe(sentinel);
 
   async function batch(action, ids, msg) {

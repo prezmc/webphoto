@@ -534,7 +534,7 @@ table.tbl { width: 100%; border-collapse: collapse; }
 }
 
 /* Small days share a row */
-.shelf { display: flex; gap: var(--shelf-gap); margin-bottom: 18px; }
+.shelf { display: flex; gap: var(--shelf-gap); margin-bottom: 18px; content-visibility: auto; contain-intrinsic-size: auto 260px; }
 .shelf .day { margin-bottom: 0; flex: none; content-visibility: visible; }
 .day-head { white-space: nowrap; overflow: hidden; }
 .public-top .brand, a.brand { color: var(--text); }

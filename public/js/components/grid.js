@@ -50,13 +50,24 @@ export class PhotoGrid {
     });
     this.ro.observe(this.el);
     // A theme change can change the gaps and row height.
-    this.onLook = () => { if (this.el.isConnected) this.render(); };
+    this.onLook = () => { this.headH = this.shelfPad = null; if (this.el.isConnected) this.render(); };
     window.addEventListener('wp:look', this.onLook);
   }
 
   destroy() { this.dragEnd(false); this.ro.disconnect(); window.removeEventListener('wp:look', this.onLook); }
   set(photos) { this.photos = photos; this.render(); }
-  append(more) { this.photos.push(...more); this.render(); }
+  /** Add photos at the end. Only the last block of the layout is redone, not the whole grid. */
+  append(more) {
+    if (!more.length) return;
+    const L = this.layout;
+    // Only extend a layout that still matches: same list, nothing changed since, same width and grouping.
+    const fresh = L && L.photos === this.photos && L.count === this.photos.length && L.grouped === this.grouped && L.blocks.length;
+    this.photos.push(...more);
+    const w = this.el.clientWidth;
+    if (!fresh || !w || Math.abs(w - this.width) > 1) return this.render();
+    this.extend();
+    L.count = this.photos.length;
+  }
   remove(ids) {
     const s = new Set(ids);
     this.photos = this.photos.filter((p) => !s.has(p.id));
@@ -74,24 +85,69 @@ export class PhotoGrid {
 
   targetHeight(w) { return w < 560 ? 120 : w < 900 ? 170 : w < 1500 ? 220 : 250; }
 
+  /** Lay out every photo from scratch (first load, resize, theme change, removals, reorder). */
   render() {
     const width = this.el.clientWidth;
     if (!width) return;
     this.width = width;
     const { shelfGap, scale } = themeMetrics();
-    const targetH = Math.round(this.targetHeight(width) * scale);
+    this.layout = { width, targetH: Math.round(this.targetHeight(width) * scale), shelfGap, blocks: [], photos: this.photos, count: this.photos.length, grouped: this.grouped };
+    const frag = document.createDocumentFragment();
+    this.layout.headH = this.headH ?? 44;
+    this.layout.shelfPad = this.shelfPad ?? 0;
+    this.build(0, frag, null);
+    this.el.replaceChildren(frag);
+    // The theme sets the day header's height; measure it once for the size hints.
+    if (this.headH == null && this.grouped) {
+      const hd = this.el.querySelector('.day-head');
+      if (hd?.offsetHeight) {
+        this.headH = hd.offsetHeight;
+        const sd = this.el.querySelector('.shelf > .day');
+        this.shelfPad = sd ? parseFloat(getComputedStyle(sd).marginBottom) || 0 : 0;
+        // Re-hint what this first layout estimated with the defaults.
+        if (this.headH !== 44 || this.shelfPad) this.render();
+      }
+    }
+    this.el.classList.toggle('grid-selecting', this.selected.size > 0);
+    this.el.classList.toggle('reorderable', this.reorderable);
+  }
+
+  /**
+   * After append(): everything above the last block is final (a day only grows at the
+   * end, and a shelf of small days only closes when the next day doesn't fit), so redo
+   * just that block — or, without day groups, just the last (short) row — and add the rest.
+   */
+  extend() {
+    const L = this.layout;
+    const last = L.blocks[L.blocks.length - 1];
+    if (!this.grouped) {
+      if (last.lastRow) { last.lastRow.remove(); last.el._h -= last.lastRow._h; }
+      this.build(last.lastRowStart ?? last.start, null, last);
+      return;
+    }
+    L.blocks.pop();
+    last.el.remove();
+    const frag = document.createDocumentFragment();
+    this.build(last.start, frag, null);
+    this.el.append(frag);
+  }
+
+  /** Lay out photos[from…] into frag (new blocks), or into an existing ungrouped block. */
+  build(from, frag, into) {
+    const { width, targetH, shelfGap: SHELF_GAP, blocks } = this.layout;
+    const items = this.photos;
     const groups = [];
     if (this.grouped) {
       let cur = null;
-      for (const p of this.photos) {
+      for (let i = from; i < items.length; i++) {
+        const p = items[i];
         const k = dayKey(p.takenAt);
-        if (!cur || cur.key !== k) { cur = { key: k, t: p.takenAt, items: [] }; groups.push(cur); }
+        if (!cur || cur.key !== k) { cur = { key: k, t: p.takenAt, start: i, items: [] }; groups.push(cur); }
         cur.items.push(p);
       }
     } else {
-      groups.push({ key: 'all', items: this.photos });
+      groups.push({ key: 'all', start: from, items: items.slice(from) });
     }
-    const frag = document.createDocumentFragment();
     const section = (g) => {
       const sec = h('section.day', { 'data-key': g.key });
       if (this.grouped) {
@@ -105,6 +161,8 @@ export class PhotoGrid {
     };
     const addRow = (sec, row, rh) => {
       const r = h('div.jrow');
+      r._h = Math.floor(rh) + GAP; // rows stack with a gap below each
+      sec._h = (sec._h || 0) + r._h;
       for (const { it, a } of row) {
         const t = this.tile(it);
         t.style.width = `${Math.floor(a * rh)}px`;
@@ -112,31 +170,46 @@ export class PhotoGrid {
         r.append(t);
       }
       sec.append(r);
+      return r;
     };
     const aspect = (p) => Math.min(4, Math.max(0.33, p.width / p.height || 1));
-    const SHELF_GAP = shelfGap;
+    // Off-screen days aren't laid out or painted (content-visibility in the CSS). Their real
+    // height stands in for them, so the page doesn't jump as they scroll into view.
+    const headH = this.grouped ? this.layout.headH : 0;
+    const sizeHint = (el, px, tallest = false) => {
+      const v = tallest ? Math.max(el._hint || 0, Math.ceil(px)) : Math.ceil(px);
+      el._hint = v; el.style.containIntrinsicSize = `auto ${v}px`;
+    };
     let shelf = null, used = 0;
     for (const g of groups) {
       const natural = g.items.reduce((s, p) => s + aspect(p) * targetH, 0) + GAP * (g.items.length - 1);
       // Small days share a row ("shelf") instead of each taking a full line.
       if (this.grouped && natural <= width) {
         const w = Math.max(natural, 150);
-        if (!shelf || used + SHELF_GAP + w > width) { shelf = h('div.shelf'); frag.append(shelf); used = -SHELF_GAP; }
+        if (!shelf || used + SHELF_GAP + w > width) {
+          shelf = h('div.shelf'); frag.append(shelf); used = -SHELF_GAP;
+          blocks.push({ el: shelf, start: g.start });
+        }
         used += SHELF_GAP + w;
         const sec = section(g);
         sec.style.width = `${Math.ceil(w)}px`;
         addRow(sec, g.items.map((it) => ({ it, a: aspect(it) })), targetH);
         shelf.append(sec);
+        sizeHint(shelf, headH + sec._h + this.layout.shelfPad, true); // a shelf is as tall as its tallest day
         continue;
       }
       shelf = null;
-      const sec = section(g);
-      for (const { row, h: rh } of justify(g.items, width, targetH)) addRow(sec, row, rh);
-      frag.append(sec);
+      const block = into || { el: section(g), start: g.start };
+      let at = g.start;
+      for (const { row, h: rh } of justify(g.items, width, targetH)) {
+        block.lastRow = addRow(block.el, row, rh);
+        block.lastRowStart = at;
+        at += row.length;
+      }
+      // The last row's gap merges into the section's own bottom margin.
+      sizeHint(block.el, (this.grouped ? headH : 0) + block.el._h - GAP);
+      if (!into) { frag.append(block.el); blocks.push(block); }
     }
-    this.el.replaceChildren(frag);
-    this.el.classList.toggle('grid-selecting', this.selected.size > 0);
-    this.el.classList.toggle('reorderable', this.reorderable);
   }
 
   tile(p) {
