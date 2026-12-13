@@ -1,5 +1,6 @@
 // Justified photo grid with optional day grouping and multi-select.
 import { h, icon, dayKey, dayLabel, duration } from '../ui.js';
+import { isScrolling } from '../scrolling.js';
 
 // Spacing comes from the theme (--grid-gap, --shelf-gap, --grid-scale on <html>); read once per layout.
 let GAP = 4;
@@ -217,7 +218,9 @@ export class PhotoGrid {
     if (!t) {
       const img = h('img', { alt: '', loading: 'lazy', decoding: 'async' });
       img.draggable = false; // h() leaves out false attributes; a native image drag would end a reorder drag
-      img.addEventListener('load', () => img.classList.add('loaded'), { once: true });
+      // Fade in, except while scrolling: dozens of photos arrive at once then, and the fades
+      // compete with the scroll for frames.
+      img.addEventListener('load', () => { if (isScrolling()) img.classList.add('instant'); img.classList.add('loaded'); }, { once: true });
       img.src = this.urls.img(p, 'thumb');
       t = h('div.tile', { 'data-id': p.id },
         img,

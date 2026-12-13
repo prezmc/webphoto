@@ -1,5 +1,6 @@
 import { h, icon, clear, popover, toastError, bytes, initials, plural } from './ui.js';
 import { get, post, library } from './api.js';
+import './scrolling.js';
 import { libraryView } from './views/library.js';
 import { albumsView, albumView } from './views/albums.js';
 import { settingsView } from './views/settings.js';
