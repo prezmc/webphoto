@@ -80,6 +80,7 @@ export class PhotoGrid {
     const i = this.photos.findIndex((p) => p.id === photo.id);
     if (i < 0) return;
     this.photos[i] = { ...this.photos[i], ...photo };
+    this._idx = null; // its date may have changed
     this.tiles.delete(photo.id);
     this.render();
   }
@@ -88,6 +89,7 @@ export class PhotoGrid {
 
   /** Lay out every photo from scratch (first load, resize, theme change, removals, reorder). */
   render() {
+    this._idx = null; // the list may have been changed in place
     const width = this.el.clientWidth;
     if (!width) return;
     this.width = width;
@@ -109,7 +111,7 @@ export class PhotoGrid {
         if (this.headH !== 44 || this.shelfPad) this.render();
       }
     }
-    this.el.classList.toggle('grid-selecting', this.selected.size > 0);
+    this.el.classList.toggle('grid-selecting', this.selected.size > 0 || !!this.alwaysSelect);
     this.el.classList.toggle('reorderable', this.reorderable);
   }
 
@@ -240,43 +242,87 @@ export class PhotoGrid {
   onClick(e) {
     const dayBtn = e.target.closest('[data-day]');
     if (dayBtn) {
-      const items = this.photos.filter((p) => dayKey(p.takenAt) === dayBtn.dataset.day);
+      const items = this.dayItems(dayBtn.dataset.day);
       const all = items.every((p) => this.selected.has(p.id));
       for (const p of items) all ? this.selected.delete(p.id) : this.selected.add(p.id);
-      this.refreshSelection();
+      this.refreshSelection(items.map((p) => p.id));
       return;
     }
     const tile = e.target.closest('.tile');
     if (!tile) return;
-    const idx = this.photos.findIndex((p) => p.id === tile.dataset.id);
+    const idx = this.indexOf(tile.dataset.id);
     if (idx < 0) return;
     const viaCheck = !!e.target.closest('.check');
-    if (this.selectable && (viaCheck || this.selected.size > 0)) {
-      if (e.shiftKey && this.anchor != null) {
+    if (this.selectable && (viaCheck || this.selected.size > 0 || this.alwaysSelect)) {
+      const changed = [];
+      if (e.shiftKey && this.anchor != null && this.anchor < this.photos.length) {
         const [a, b] = [Math.min(this.anchor, idx), Math.max(this.anchor, idx)];
-        for (let i = a; i <= b; i++) this.selected.add(this.photos[i].id);
+        for (let i = a; i <= b; i++) { this.selected.add(this.photos[i].id); changed.push(this.photos[i].id); }
       } else {
         const id = this.photos[idx].id;
         this.selected.has(id) ? this.selected.delete(id) : this.selected.add(id);
         this.anchor = idx;
+        changed.push(id);
       }
-      this.refreshSelection();
+      this.refreshSelection(changed);
     } else {
       this.onOpen?.(idx);
     }
   }
 
-  refreshSelection() {
-    for (const [id, t] of this.tiles) {
+  /**
+   * Where each photo is and which day it's in, kept up to date as photos are appended
+   * (rebuilt when the list is replaced). Clicks look things up here instead of scanning
+   * every photo, which froze big grids for seconds per click.
+   */
+  index() {
+    let x = this._idx;
+    if (!x || x.photos !== this.photos || x.count > this.photos.length) {
+      x = this._idx = { photos: this.photos, count: 0, pos: new Map(), dayOf: new Map(), days: new Map() };
+    }
+    for (let i = x.count; i < this.photos.length; i++) {
+      const p = this.photos[i];
+      const k = dayKey(p.takenAt);
+      x.pos.set(p.id, i);
+      x.dayOf.set(p.id, k);
+      let d = x.days.get(k);
+      if (!d) x.days.set(k, d = []);
+      d.push(p);
+    }
+    x.count = this.photos.length;
+    return x;
+  }
+  indexOf(id) {
+    const i = this.index().pos.get(id);
+    return i != null && this.photos[i]?.id === id ? i : this.photos.findIndex((p) => p.id === id);
+  }
+  dayItems(key) { return this.index().days.get(key) || []; }
+
+  /** Show the selection. ids: only these photos changed (fast); leave it out to redo every tile. */
+  refreshSelection(ids) {
+    const mark = (id) => {
+      const t = this.tiles.get(id);
+      if (!t) return;
       const sel = this.selected.has(id);
       t.classList.toggle('selected', sel);
       t.querySelector('.check')?.classList.toggle('on', sel);
+    };
+    let days = null;
+    if (ids) {
+      const { dayOf } = this.index();
+      days = new Set();
+      for (const id of ids) { mark(id); const k = dayOf.get(id); if (k) days.add(k); }
+    } else {
+      for (const id of this.tiles.keys()) mark(id);
     }
-    for (const b of this.el.querySelectorAll('[data-day]')) {
-      const items = this.photos.filter((p) => dayKey(p.takenAt) === b.dataset.day);
-      b.classList.toggle('on', items.length > 0 && items.every((p) => this.selected.has(p.id)));
+    if (this.grouped) {
+      const btns = days ? [...days].flatMap((k) => [...this.el.querySelectorAll(`[data-day="${k}"]`)]) : this.el.querySelectorAll('[data-day]');
+      for (const b of btns) {
+        const items = this.dayItems(b.dataset.day);
+        b.classList.toggle('on', items.length > 0 && items.every((p) => this.selected.has(p.id)));
+      }
     }
-    this.el.classList.toggle('grid-selecting', this.selected.size > 0);
+    this.el.classList.toggle('grid-selecting', this.selected.size > 0 || !!this.alwaysSelect);
     this.emitSelect();
   }
   emitSelect() { this.onSelect?.([...this.selected]); }

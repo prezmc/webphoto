@@ -2,7 +2,7 @@ import { h, icon, toast, toastError, confirmDialog, promptDialog, plural, dateRa
 import { get, post, put, patch, del, libraryUrls, canEdit } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
-import { shareAlbumDialog, photoPicker, addToAlbumDialog } from '../components/dialogs.js';
+import { shareAlbumDialog, photoPicker, addToAlbumDialog, addPhotosToAlbum } from '../components/dialogs.js';
 import { pickFiles, onUploaded } from '../components/upload.js';
 import { coverImg, coverEditor } from '../cover.js';
 import { sortBar, sortLoaded, sortAlbums, readSort, PHOTO_SORTS, ALBUM_SORTS } from '../components/sortbar.js';
@@ -306,13 +306,16 @@ export async function albumView(ctx, id) {
   }
 
   async function addPhotos() {
-    const ids = await photoPicker({ title: `Add to “${album.title}”` });
-    if (!ids?.length) return;
-    try {
-      const r = await post(`/api/albums/${album.id}/photos`, { ids });
-      toast(`Added ${plural(r.added, 'photo')}`);
-      ctx.reload();
-    } catch (e) { toastError(e); }
+    const ids = await photoPicker({
+      title: `Add to “${album.title}”`, albumId: album.id,
+      // Runs with the picker still open: a busy button, and on failure the selection stays for another try.
+      onConfirm: async (picked, progress) => {
+        const added = await addPhotosToAlbum(album.id, picked, progress);
+        const already = picked.length - added;
+        toast(added ? `Added ${plural(added, 'photo')}${already ? ` (${already.toLocaleString()} already here)` : ''}` : 'Those photos are already in this album');
+      },
+    });
+    if (ids?.length) ctx.reload();
   }
 
   function showSelection(ids) {

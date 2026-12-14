@@ -162,6 +162,7 @@
 [data-look='gallery'] .modal-head { padding: 26px 28px 8px; }
 [data-look='gallery'] .modal-head h2 { font-size: 24px; }
 [data-look='gallery'] .modal-body { padding: 10px 28px 20px; }
+[data-look='gallery'] .picker-bar { margin-inline: -28px; padding-inline: 28px; }
 [data-look='gallery'] .modal-foot { padding: 16px 28px 22px; border-top: 1px solid var(--hair); }
 [data-look='gallery'] .popover { border-radius: 3px; border-color: var(--hair); background: var(--surface); animation: gallery-in .18s var(--ease); }
 [data-look='gallery'] .popover .pi { border-radius: 0; }

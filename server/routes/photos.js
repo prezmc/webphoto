@@ -110,6 +110,12 @@ r.get('/', async (req, res) => {
       OR (? = 1 AND media_type = 'video'))`);
     params.push(like, like, like, like, like, like, like, like, q, LIB, like, LIB, like, LIB, like, /^videos?$/i.test(q) ? 1 : 0);
   }
+  // The add-photos picker can leave out what's already in an album you can see.
+  if (req.query.notInAlbum) {
+    const acc = albumAccess(String(req.query.notInAlbum), req.user);
+    if (!acc) throw httpError(404, 'Album not found');
+    fWhere.push('id NOT IN (SELECT photo_id FROM album_photos WHERE album_id = ?)'); fParams.push(acc.album.id);
+  }
   where.push(...fWhere); params.push(...fParams);
   // Order: newest or oldest taken first, or most recently added (uploaded / imported).
   const sort = ['oldest', 'added'].includes(req.query.sort) ? req.query.sort : 'newest';

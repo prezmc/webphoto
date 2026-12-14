@@ -153,6 +153,7 @@ r.get('/', (req, res) => {
 r.post('/', (req, res) => {
   const title = String(req.body?.title || '').trim().slice(0, 120);
   if (!title) throw httpError(400, 'Album title is required');
+  if (Array.isArray(req.body?.photoIds) && req.body.photoIds.length > 5000) throw httpError(400, 'Add at most 5,000 photos at a time');
   const id = newId();
   const t = now();
   db.prepare('INSERT INTO albums (id, owner_id, created_by, title, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -164,11 +165,13 @@ r.post('/', (req, res) => {
 
 function addPhotos(albumId, user, ids) {
   if (!Array.isArray(ids) || !ids.length) return 0;
+  // Clients send big selections in batches; never drop the rest without saying so.
+  if (ids.length > 5000) throw httpError(400, 'Add at most 5,000 photos at a time');
   const ins = db.prepare('INSERT OR IGNORE INTO album_photos (album_id, photo_id, added_by, added_at) VALUES (?, ?, ?, ?)');
   const own = db.prepare('SELECT id FROM photos WHERE id = ? AND owner_id = ? AND deleted_at IS NULL AND locked = 0');
   let n = 0;
   db.transaction(() => {
-    for (const pid of ids.slice(0, 5000)) if (own.get(String(pid), LIB)) n += ins.run(albumId, String(pid), user.id, now()).changes;
+    for (const pid of ids) if (own.get(String(pid), LIB)) n += ins.run(albumId, String(pid), user.id, now()).changes;
   })();
   db.prepare('UPDATE albums SET updated_at = ? WHERE id = ?').run(now(), albumId);
   return n;

@@ -6,7 +6,7 @@ import { get } from '../api.js';
 export const FILTER_KEYS = ['tag', 'person', 'country', 'city', 'camera', 'type', 'from', 'to', 'fav'];
 
 let facetCache = null, facetAt = 0;
-async function facets() {
+export async function facets() {
   if (!facetCache || Date.now() - facetAt > 60000) { facetCache = await get('/api/photos/facets'); facetAt = Date.now(); }
   return facetCache;
 }

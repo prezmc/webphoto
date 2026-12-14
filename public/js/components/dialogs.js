@@ -2,6 +2,7 @@ import { h, icon, openModal, toast, toastError, switchEl, copyText, plural, down
 import { get, post, put } from '../api.js';
 import { PhotoGrid } from './grid.js';
 import { libraryUrls } from '../api.js';
+import { facets } from './filters.js';
 import { applyFrame } from '../cover.js';
 
 /** Pick an album (or create one) and add photos to it. */
@@ -9,25 +10,32 @@ export async function addToAlbumDialog(ids, { onDone } = {}) {
   let albums = [];
   try { albums = (await get('/api/albums')).albums.filter((a) => a.role !== 'viewer'); } catch (e) { return toastError(e); }
   const input = h('input.input', { placeholder: 'New album title' });
+  let busy = false; // one add at a time, however often it's clicked
   const create = async () => {
     const title = input.value.trim();
     if (!title) return input.focus();
+    if (busy) return;
+    busy = true;
     try {
-      const { album } = await post('/api/albums', { title, photoIds: ids });
+      const { album } = await post('/api/albums', { title, photoIds: ids.slice(0, 1000) });
+      if (ids.length > 1000) await addPhotosToAlbum(album.id, ids.slice(1000));
       m.close();
       toast(`Added to “${album.title}”`);
       onDone?.(album);
-    } catch (e) { toastError(e); }
+    } catch (e) { toastError(e); } finally { busy = false; }
   };
   input.addEventListener('keydown', (e) => e.key === 'Enter' && create());
   const list = h('div.list', albums.map((a) => h('div.list-item', {
-    onClick: async () => {
+    onClick: async (e) => {
+      if (busy) return;
+      busy = true;
+      e.currentTarget.classList.add('busy');
       try {
-        const r = await post(`/api/albums/${a.id}/photos`, { ids });
+        const added = await addPhotosToAlbum(a.id, ids);
         m.close();
-        toast(r.added ? `Added ${plural(r.added, 'photo')} to “${a.title}”` : `Already in “${a.title}”`);
+        toast(added ? `Added ${plural(added, 'photo')} to “${a.title}”` : `Already in “${a.title}”`);
         onDone?.(a);
-      } catch (e) { toastError(e); }
+      } catch (err) { toastError(err); } finally { busy = false; list.querySelector('.busy')?.classList.remove('busy'); }
     },
   },
   h('div.thumb', a.cover ? applyFrame(h('img', { src: libraryUrls.img(a.cover, 'thumb'), alt: '' }), a.coverFrame) : icon('album')),
@@ -181,35 +189,190 @@ export async function shareAlbumDialog(album, { onChange } = {}) {
   openModal({ title: `Share “${album.title}”`, body, size: 'wide', actions: [{ label: 'Done', primary: true }] });
 }
 
-/** Choose photos from the library (used to add photos to an album). */
-export async function photoPicker({ title = 'Select photos', confirmLabel = 'Add' } = {}) {
+/**
+ * Add photos to an album, a batch at a time, so a big selection is never cut short or
+ * sent as one huge request. onProgress(done, total) before each batch. Returns how many
+ * were new to the album.
+ */
+export async function addPhotosToAlbum(albumId, ids, onProgress) {
+  const BATCH = 1000;
+  let added = 0;
+  for (let i = 0; i < ids.length; i += BATCH) {
+    onProgress?.(i, ids.length);
+    added += (await post(`/api/albums/${albumId}/photos`, { ids: ids.slice(i, i + BATCH) })).added || 0;
+  }
+  return added;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/**
+ * Choose photos from the library (used to add photos to an album), with search, filters,
+ * a jump to any month and newest/oldest order. The selection is kept while the filters
+ * change. albumId: offer to hide photos already in that album. onConfirm(ids, progress):
+ * does the work with the dialog still open (busy button, errors keep the selection);
+ * without it the promise resolves to the chosen ids.
+ */
+export async function photoPicker({ title = 'Select photos', confirmLabel = 'Add', albumId = null, onConfirm = null } = {}) {
   return new Promise((resolve) => {
-    let picked = [];
-    let cursor = null, loading = false;
-    const countEl = h('span.muted', 'None selected');
-    const grid = new PhotoGrid({ urls: libraryUrls, grouped: true, onSelect: (ids) => { picked = ids; countEl.textContent = ids.length ? `${ids.length} selected` : 'None selected'; } });
-    grid.onOpen = (i) => { grid.selected.add(grid.photos[i].id); grid.refreshSelection(); };
-    const sentinel = h('div.sentinel');
-    const body = h('div', grid.el, sentinel);
-    const load = async () => {
-      if (loading || cursor === undefined) return;
-      loading = true;
-      try {
-        const r = await get(`/api/photos?limit=200${cursor ? `&cursor=${cursor}` : ''}`);
-        grid.append(r.photos);
-        cursor = r.nextCursor || undefined;
-      } catch (e) { toastError(e); } finally { loading = false; }
+    const st = { q: '', sort: 'newest', year: '', month: '', type: '', fav: false, person: '', place: '', hideIn: !!albumId };
+    let cursor = null, done = false, loading = false, gen = 0, busy = false;
+    const countEl = h('span.picker-count.muted', 'None selected');
+    const clearSel = h('button.btn.sm.ghost.hidden', { onClick: () => grid.clearSelection() }, 'Clear');
+    const showCount = () => {
+      const n = grid.selected.size;
+      countEl.textContent = n ? `${n.toLocaleString()} selected` : 'None selected';
+      clearSel.classList.toggle('hidden', !n);
+      if (addBtn && !busy) { addBtn.disabled = !n; addBtn.textContent = n ? `${confirmLabel} ${n.toLocaleString()}` : confirmLabel; }
     };
+    const grid = new PhotoGrid({ urls: libraryUrls, grouped: true, onSelect: showCount });
+    grid.alwaysSelect = true; // a click selects; there's no viewer here
+
+    // ---- Filters ----
+    const search = h('input.input', { type: 'search', placeholder: 'Search places, people, tags, file names, years…', 'aria-label': 'Search photos' });
+    let typing = null;
+    search.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => set({ q: search.value.trim() }), 350); });
+    search.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(typing); set({ q: search.value.trim() }); } });
+    const sortSel = h('select.input', { 'aria-label': 'Sort order', onChange: () => set({ sort: sortSel.value }) },
+      h('option', { value: 'newest' }, 'Newest first'), h('option', { value: 'oldest' }, 'Oldest first'));
+    const yearSel = h('select.input', { 'aria-label': 'Jump to year', onChange: () => set({ year: yearSel.value, month: yearSel.value ? st.month : '' }) }, h('option', { value: '' }, 'Any year'));
+    const monthSel = h('select.input', { 'aria-label': 'Jump to month', onChange: () => set({ month: monthSel.value }) },
+      h('option', { value: '' }, 'Any month'), MONTHS.map((m, i) => h('option', { value: pad2(i + 1) }, m)));
+    const typeSel = h('select.input', { 'aria-label': 'Type', onChange: () => set({ type: typeSel.value }) },
+      h('option', { value: '' }, 'Photos & videos'), h('option', { value: 'photo' }, 'Photos'), h('option', { value: 'video' }, 'Videos'));
+    const personSel = h('select.input.hidden', { 'aria-label': 'Person', onChange: () => set({ person: personSel.value }) }, h('option', { value: '' }, 'Anyone'));
+    const placeSel = h('select.input.hidden', { 'aria-label': 'Place', onChange: () => set({ place: placeSel.value }) }, h('option', { value: '' }, 'Anywhere'));
+    const favChip = h('button.chip', { type: 'button', 'aria-pressed': 'false', onClick: () => set({ fav: !st.fav }) }, icon('heart'), ' Favorites');
+    const hideChip = albumId ? h('button.chip', { type: 'button', title: 'Leave out photos that are already in this album', onClick: () => set({ hideIn: !st.hideIn }) }, 'Hide ones already in album') : null;
+    const reset = h('button.btn.sm.ghost.hidden', { type: 'button', onClick: () => { search.value = ''; set({ q: '', year: '', month: '', type: '', fav: false, person: '', place: '' }); } }, icon('x'), 'Clear filters');
+    const bar = h('div.picker-bar',
+      h('div.picker-row', h('label.picker-search', icon('search'), search), h('label.sb-field', icon('sort'), sortSel)),
+      h('div.picker-row.picker-filters', h('label.sb-field', icon('calendar'), yearSel), monthSel, typeSel, personSel, placeSel, favChip, hideChip, reset));
+    facets().then((f) => {
+      yearSel.append(...f.years.filter((y) => y.name).map((y) => h('option', { value: y.name }, y.name)));
+      if (f.people.length) { personSel.append(...f.people.map((p) => h('option', { value: p.id }, p.name))); personSel.classList.remove('hidden'); }
+      const places = [...f.countries.map((c) => [`country:${c.name}`, c.name]), ...f.cities.map((c) => [`city:${c.name}`, `${c.name}, ${c.country}`])];
+      if (places.length) { placeSel.append(...places.map(([v, t]) => h('option', { value: v }, t))); placeSel.classList.remove('hidden'); }
+    }).catch(() => {});
+
+    function set(changes) {
+      const next = { ...st, ...changes };
+      if (Object.keys(changes).every((k) => next[k] === st[k])) return;
+      Object.assign(st, next);
+      paint();
+      reload();
+    }
+    function paint() {
+      yearSel.value = st.year; monthSel.value = st.month; sortSel.value = st.sort; typeSel.value = st.type;
+      personSel.value = st.person; placeSel.value = st.place;
+      monthSel.disabled = !st.year;
+      favChip.classList.toggle('on', st.fav); favChip.setAttribute('aria-pressed', String(st.fav));
+      hideChip?.classList.toggle('on', st.hideIn); hideChip?.setAttribute('aria-pressed', String(st.hideIn));
+      for (const [el, v] of [[yearSel, st.year], [typeSel, st.type], [personSel, st.person], [placeSel, st.place]]) el.classList.toggle('on', !!v);
+      reset.classList.toggle('hidden', !(st.q || st.year || st.type || st.fav || st.person || st.place));
+    }
+
+    // ---- Results ----
+    const sentinel = h('div.sentinel');
+    const more = h('div.loading-more', h('div.spinner'));
+    const empty = h('div.empty.hidden', h('div.art', icon('search')), h('h2', 'No photos match'), h('p', 'Try other words or fewer filters.'));
+    const endNote = h('div.picker-end.muted.small.hidden');
+    const body = h('div.picker', bar, empty, grid.el, more, endNote, sentinel);
+
+    function query() {
+      const qs = new URLSearchParams({ limit: 200, sort: st.sort });
+      if (st.q) qs.set('q', st.q);
+      if (st.year) {
+        // Jump: newest first starts at the end of that month (or year) and goes back; oldest first starts at its beginning.
+        const y = +st.year, m = st.month ? +st.month : 0;
+        if (st.sort === 'oldest') qs.set('from', `${y}-${pad2(m || 1)}-01`);
+        else {
+          const last = m ? new Date(Date.UTC(y, m, 0)).getUTCDate() : 31;
+          qs.set('to', `${y}-${pad2(m || 12)}-${pad2(last)}`);
+        }
+      }
+      if (st.type) qs.set('type', st.type);
+      if (st.fav) qs.set('fav', '1');
+      if (st.person) qs.set('person', st.person);
+      if (st.place) { const [k, ...v] = st.place.split(':'); qs.set(k, v.join(':')); }
+      if (albumId && st.hideIn) qs.set('notInAlbum', albumId);
+      if (cursor) qs.set('cursor', cursor);
+      return qs;
+    }
+    const root = () => m.modal.querySelector('.modal-body');
+    async function load() {
+      if (loading || done) return;
+      loading = true;
+      const mine = gen;
+      more.classList.remove('hidden');
+      try {
+        const r = await get(`/api/photos?${query()}`);
+        if (mine !== gen) return; // the filters changed while this page loaded
+        grid.append(r.photos);
+        cursor = r.nextCursor;
+        done = !cursor;
+        empty.classList.toggle('hidden', grid.photos.length > 0);
+        endNote.textContent = grid.photos.length ? `${grid.photos.length.toLocaleString()} ${grid.photos.length === 1 ? 'photo' : 'photos'}${st.year && st.sort !== 'oldest' ? ' from then and earlier' : st.year ? ' from then on' : ''}` : '';
+        endNote.classList.toggle('hidden', !done || !grid.photos.length);
+      } catch (e) {
+        if (mine === gen) { toastError(e); done = true; }
+      } finally {
+        if (mine === gen) {
+          loading = false;
+          more.classList.toggle('hidden', done);
+          // The observer only fires when the sentinel comes into view; if a page didn't push it
+          // out of view, keep going (otherwise loading stalls until you scroll back and forth).
+          nearEnd();
+        }
+      }
+    }
+    function nearEnd() {
+      const box = root();
+      if (!done && !loading && box && sentinel.getBoundingClientRect().top < box.getBoundingClientRect().bottom + 1200) load();
+    }
+    function reload() {
+      gen++; cursor = null; done = false; loading = false;
+      grid.photos = []; grid.tiles.clear(); grid.anchor = null;
+      empty.classList.add('hidden'); endNote.classList.add('hidden');
+      grid.render();
+      const box = root(); if (box) box.scrollTop = 0;
+      load();
+    }
+
+    // ---- Dialog ----
     let result = null;
+    const confirm = async () => {
+      const ids = [...grid.selected];
+      if (!ids.length) return false;
+      if (!onConfirm) { result = ids; return; }
+      busy = true;
+      addBtn.textContent = 'Adding…';
+      m.modal.classList.add('busy');
+      try {
+        await onConfirm(ids, (n, total) => { if (total > 1000) addBtn.textContent = `Adding ${n.toLocaleString()} of ${total.toLocaleString()}…`; });
+        result = ids;
+      } catch (e) {
+        throw new Error(`Couldn’t add the photos: ${e.message}. They’re still selected, so you can try again.`);
+      } finally { busy = false; m.modal.classList.remove('busy'); showCount(); }
+    };
     const m = openModal({
-      title, body, size: 'xwide',
-      actions: [{ label: 'Cancel' }, { label: confirmLabel, primary: true, onClick: () => { result = picked; } }],
-      onClose: () => { io.disconnect(); grid.destroy(); resolve(result); },
+      title, body, size: 'xwide picker-modal',
+      closeOnBackdrop: false, // a stray click outside shouldn't throw away a selection
+      actions: [{ label: 'Cancel' }, { label: confirmLabel, primary: true, onClick: confirm }],
+      onClose: () => { gen++; clearTimeout(typing); cancelAnimationFrame(scrollRaf); io.disconnect(); grid.destroy(); resolve(result); },
     });
-    m.modal.querySelector('.modal-foot').prepend(countEl, h('div.spacer'));
-    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && load(), { root: m.modal.querySelector('.modal-body'), rootMargin: '600px' });
+    const foot = m.modal.querySelector('.modal-foot');
+    const addBtn = foot.querySelector('.btn.primary');
+    foot.prepend(countEl, clearSel, h('div.spacer'));
+    showCount();
+    paint();
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && load(), { root: root(), rootMargin: '1200px' });
     io.observe(sentinel);
-    requestAnimationFrame(() => grid.render());
+    // The observer can miss a fast fling to the bottom (it never saw the sentinel leave), so check on scroll too.
+    let scrollRaf = 0;
+    root().addEventListener('scroll', () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; nearEnd(); }); }, { passive: true });
+    requestAnimationFrame(() => { grid.render(); load(); });
   });
 }
 
