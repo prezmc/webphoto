@@ -7,6 +7,28 @@ import { pickFiles, onUploaded } from '../components/upload.js';
 import { coverImg, coverEditor } from '../cover.js';
 import { sortBar, sortLoaded, sortAlbums, readSort, PHOTO_SORTS, ALBUM_SORTS } from '../components/sortbar.js';
 
+const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+/**
+ * Where the add-photos picker should offer to jump: the month or year in the album's title
+ * ("January 2016", "Summer 2019"), used straight away; otherwise the month of its newest photo.
+ */
+export function albumJump(album) {
+  const t = album.title || '';
+  const my = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?,?\s+((?:19|20)\d{2})\b/i);
+  if (my) {
+    const m = MONTH_NAMES.findIndex((n) => n.startsWith(my[1].toLowerCase().slice(0, 3))) + 1;
+    if (m) return { year: my[2], month: String(m).padStart(2, '0'), label: `${MONTH_NAMES[m - 1][0].toUpperCase()}${MONTH_NAMES[m - 1].slice(1)} ${my[2]}`, apply: true };
+  }
+  const y = t.match(/\b((?:19|20)\d{2})\b/);
+  if (y) return { year: y[1], month: '', label: y[1], apply: true };
+  if (album.lastAt) {
+    const d = new Date(album.lastAt);
+    const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+    return { year: String(d.getUTCFullYear()), month, label: `Album’s dates (${MONTH_NAMES[d.getUTCMonth()].slice(0, 3).replace(/^./, (c) => c.toUpperCase())} ${d.getUTCFullYear()})` };
+  }
+  return null;
+}
+
 const VIS_BADGE = { link: ['link', 'Link'], public: ['globe', 'Public'] };
 
 /** sel (your own albums only): { has(id), toggle(id), active() } — while any are selected, clicks select. */
@@ -307,7 +329,7 @@ export async function albumView(ctx, id) {
 
   async function addPhotos() {
     const ids = await photoPicker({
-      title: `Add to “${album.title}”`, albumId: album.id,
+      title: `Add to “${album.title}”`, albumId: album.id, jump: albumJump(album),
       // Runs with the picker still open: a busy button, and on failure the selection stays for another try.
       onConfirm: async (picked, progress) => {
         const added = await addPhotosToAlbum(album.id, picked, progress);

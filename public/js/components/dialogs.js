@@ -212,11 +212,12 @@ const pad2 = (n) => String(n).padStart(2, '0');
  * a jump to any month and newest/oldest order. The selection is kept while the filters
  * change. albumId: offer to hide photos already in that album. onConfirm(ids, progress):
  * does the work with the dialog still open (busy button, errors keep the selection);
- * without it the promise resolves to the chosen ids.
+ * without it the promise resolves to the chosen ids. jump: { year, month, label, apply } a
+ * one-click jump to the album's own dates (apply: start there).
  */
-export async function photoPicker({ title = 'Select photos', confirmLabel = 'Add', albumId = null, onConfirm = null } = {}) {
+export async function photoPicker({ title = 'Select photos', confirmLabel = 'Add', albumId = null, jump = null, onConfirm = null } = {}) {
   return new Promise((resolve) => {
-    const st = { q: '', sort: 'newest', year: '', month: '', type: '', fav: false, person: '', place: '', hideIn: !!albumId };
+    const st = { q: '', sort: 'newest', year: jump?.apply ? jump.year : '', month: jump?.apply ? jump.month : '', type: '', fav: false, person: '', place: '', hideIn: !!albumId };
     let cursor = null, done = false, loading = false, gen = 0, busy = false;
     const countEl = h('span.picker-count.muted', 'None selected');
     const clearSel = h('button.btn.sm.ghost.hidden', { onClick: () => grid.clearSelection() }, 'Clear');
@@ -243,14 +244,17 @@ export async function photoPicker({ title = 'Select photos', confirmLabel = 'Add
       h('option', { value: '' }, 'Photos & videos'), h('option', { value: 'photo' }, 'Photos'), h('option', { value: 'video' }, 'Videos'));
     const personSel = h('select.input.hidden', { 'aria-label': 'Person', onChange: () => set({ person: personSel.value }) }, h('option', { value: '' }, 'Anyone'));
     const placeSel = h('select.input.hidden', { 'aria-label': 'Place', onChange: () => set({ place: placeSel.value }) }, h('option', { value: '' }, 'Anywhere'));
+    const atJump = () => !!jump && st.year === jump.year && st.month === jump.month;
+    const jumpChip = jump ? h('button.chip', { type: 'button', title: 'Go to the album’s dates', onClick: () => set(atJump() ? { year: '', month: '' } : { year: jump.year, month: jump.month }) }, icon('calendar'), ` ${jump.label}`) : null;
     const favChip = h('button.chip', { type: 'button', 'aria-pressed': 'false', onClick: () => set({ fav: !st.fav }) }, icon('heart'), ' Favorites');
     const hideChip = albumId ? h('button.chip', { type: 'button', title: 'Leave out photos that are already in this album', onClick: () => set({ hideIn: !st.hideIn }) }, 'Hide ones already in album') : null;
     const reset = h('button.btn.sm.ghost.hidden', { type: 'button', onClick: () => { search.value = ''; set({ q: '', year: '', month: '', type: '', fav: false, person: '', place: '' }); } }, icon('x'), 'Clear filters');
     const bar = h('div.picker-bar',
       h('div.picker-row', h('label.picker-search', icon('search'), search), h('label.sb-field', icon('sort'), sortSel)),
-      h('div.picker-row.picker-filters', h('label.sb-field', icon('calendar'), yearSel), monthSel, typeSel, personSel, placeSel, favChip, hideChip, reset));
+      h('div.picker-row.picker-filters', jumpChip, h('label.sb-field', icon('calendar'), yearSel), monthSel, typeSel, personSel, placeSel, favChip, hideChip, reset));
     facets().then((f) => {
       yearSel.append(...f.years.filter((y) => y.name).map((y) => h('option', { value: y.name }, y.name)));
+      yearSel.value = st.year;
       if (f.people.length) { personSel.append(...f.people.map((p) => h('option', { value: p.id }, p.name))); personSel.classList.remove('hidden'); }
       const places = [...f.countries.map((c) => [`country:${c.name}`, c.name]), ...f.cities.map((c) => [`city:${c.name}`, `${c.name}, ${c.country}`])];
       if (places.length) { placeSel.append(...places.map(([v, t]) => h('option', { value: v }, t))); placeSel.classList.remove('hidden'); }
@@ -267,6 +271,7 @@ export async function photoPicker({ title = 'Select photos', confirmLabel = 'Add
       yearSel.value = st.year; monthSel.value = st.month; sortSel.value = st.sort; typeSel.value = st.type;
       personSel.value = st.person; placeSel.value = st.place;
       monthSel.disabled = !st.year;
+      jumpChip?.classList.toggle('on', atJump()); jumpChip?.setAttribute('aria-pressed', String(atJump()));
       favChip.classList.toggle('on', st.fav); favChip.setAttribute('aria-pressed', String(st.fav));
       hideChip?.classList.toggle('on', st.hideIn); hideChip?.setAttribute('aria-pressed', String(st.hideIn));
       for (const [el, v] of [[yearSel, st.year], [typeSel, st.type], [personSel, st.person], [placeSel, st.place]]) el.classList.toggle('on', !!v);
