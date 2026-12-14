@@ -354,12 +354,21 @@ function webphoto_gallery_photo_url( $token, $photo, $what ) {
 	}
 }
 
+/**
+ * A WebPhoto date (ms) formatted as written. WebPhoto stores capture times and album dates as
+ * wall-clock times in UTC, so format them in UTC: the site's timezone would move them, e.g. an
+ * album dated 1 March showing as 28 February on a site in America.
+ */
+function webphoto_gallery_wall_date( $format, $ms ) {
+	return wp_date( $format, (int) floor( $ms / 1000 ), new DateTimeZone( 'UTC' ) );
+}
+
 /** "Jan 2026" or "Jan – Jun 2026" for album cards, or '' when the album hides dates. */
 function webphoto_gallery_short_range( $first, $last ) {
 	if ( ! is_numeric( $first ) || ! is_numeric( $last ) ) {
 		return '';
 	}
-	$a = wp_date( 'M Y', (int) floor( $first / 1000 ) );
-	$b = wp_date( 'M Y', (int) floor( $last / 1000 ) );
+	$a = webphoto_gallery_wall_date( 'M Y', $first );
+	$b = webphoto_gallery_wall_date( 'M Y', $last );
 	return $a === $b ? $a : $a . ' – ' . $b;
 }

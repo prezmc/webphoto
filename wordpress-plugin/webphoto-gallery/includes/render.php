@@ -30,7 +30,7 @@ function webphoto_gallery_format_date( $ms ) {
 	if ( ! is_numeric( $ms ) ) {
 		return '';
 	}
-	return wp_date( get_option( 'date_format' ), (int) floor( $ms / 1000 ) );
+	return webphoto_gallery_wall_date( get_option( 'date_format' ), $ms );
 }
 
 function webphoto_gallery_shortcode( $atts ) {
