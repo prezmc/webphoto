@@ -257,6 +257,9 @@ addColumn('albums', 'cover_x', 'REAL');
 addColumn('albums', 'cover_y', 'REAL');
 addColumn('albums', 'cover_zoom', 'REAL');
 addColumn('albums', 'cover_frame_photo', 'TEXT');
+// The album's own date ('YYYY-MM-DD'), e.g. when its old or scanned photos were really taken. When set it
+// stands in for the photos' dates in sorting and display; NULL = go by the photos.
+addColumn('albums', 'album_date', 'TEXT');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_slug ON albums(slug) WHERE slug IS NOT NULL');
 db.exec('CREATE INDEX IF NOT EXISTS idx_photos_gps ON photos(owner_id, gps_lat) WHERE gps_lat IS NOT NULL');
 // Security: TOTP replay guard + pending secret, recovery codes, passkeys, how a session signed in.

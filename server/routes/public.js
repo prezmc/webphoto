@@ -54,7 +54,7 @@ function sharedPhoto(a, id) {
 const publicAlbum = (a) => {
   const j = albumJson(a, 'viewer');
   const m = shareMeta(a);
-  if (!m.date) { j.firstAt = null; j.lastAt = null; }
+  if (!m.date) Object.assign(j, { firstAt: null, lastAt: null, date: null, photosFirstAt: null, photosLastAt: null });
   return { ...j, allowDownload: !!a.allow_download, token: a.share_token, shareMeta: m };
 };
 

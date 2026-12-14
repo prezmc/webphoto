@@ -1,4 +1,4 @@
-import { h, icon, toast, toastError, confirmDialog, promptDialog, plural, dateRange, popover, postDownload, openModal, relTime } from '../ui.js';
+import { h, icon, toast, toastError, confirmDialog, plural, dateRange, popover, postDownload, openModal, relTime } from '../ui.js';
 import { get, post, put, patch, del, libraryUrls, canEdit } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
@@ -13,6 +13,11 @@ const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'ju
  * ("January 2016", "Summer 2019"), used straight away; otherwise the month of its newest photo.
  */
 export function albumJump(album) {
+  if (album.date) {
+    const [year, mm] = album.date.split('-');
+    const m = +mm;
+    return { year, month: mm, label: `${MONTH_NAMES[m - 1][0].toUpperCase()}${MONTH_NAMES[m - 1].slice(1)} ${year}`, apply: true };
+  }
   const t = album.title || '';
   const my = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?,?\s+((?:19|20)\d{2})\b/i);
   if (my) {
@@ -28,6 +33,9 @@ export function albumJump(album) {
   }
   return null;
 }
+
+/** '1998-03-12' → "Mar 12, 1998" (in the reader's own format). */
+const fullDate = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
 const VIS_BADGE = { link: ['link', 'Link'], public: ['globe', 'Public'] };
 
@@ -57,9 +65,27 @@ export async function albumsView(ctx) {
     h('button.btn.primary', { onClick: createAlbum }, icon('plus'), 'New album')), wrap);
 
   async function createAlbum() {
-    const title = await promptDialog({ title: 'New album', label: 'Title', placeholder: 'Summer in Lisbon', confirmLabel: 'Create' });
-    if (!title) return;
-    try { const { album } = await post('/api/albums', { title }); ctx.navigate(`/albums/${album.id}`); } catch (e) { toastError(e); }
+    const title = h('input.input', { placeholder: 'Summer in Lisbon', 'aria-label': 'Title' });
+    const date = h('input.input', { type: 'date', 'aria-label': 'Album date', max: '9999-12-31' });
+    const create = async () => {
+      const t = title.value.trim();
+      if (!t) { title.focus(); toast('Give the album a title'); return false; }
+      const { album } = await post('/api/albums', { title: t, ...(date.value ? { date: date.value } : {}) });
+      ctx.navigate(`/albums/${album.id}`);
+    };
+    const m = openModal({
+      title: 'New album',
+      body: h('div.stack',
+        h('div.field', h('label', 'Title'), title),
+        h('div.field', h('label', 'Date ', h('span.muted', '(optional)')), date,
+          h('p.muted.small', 'When the photos were taken. Albums sort by this date instead of their photos’ dates — handy for old or scanned photos.'))),
+      actions: [{ label: 'Cancel' }, { label: 'Create', primary: true, onClick: create }],
+    });
+    title.addEventListener('keydown', async (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      try { if ((await create()) !== false) m.close(); } catch (err) { toastError(err); }
+    });
   }
 
   try {
@@ -235,8 +261,43 @@ export async function albumView(ctx, id) {
   const updateCount = () => {
     const total = shownInfo?.filtered ? shownInfo.total - (shownInfo.shown - grid.photos.length) : grid.photos.length;
     const n = shownInfo?.filtered ? `${grid.photos.length.toLocaleString()} of ${plural(total, 'item')}` : plural(grid.photos.length, 'item');
-    countEl.textContent = `${n} ${dateRange(album.firstAt, album.lastAt) ? `· ${dateRange(album.firstAt, album.lastAt)}` : ''}`;
+    // Owners see the date on its own button (dateBtn) so they can change it.
+    const range = owner ? '' : album.date ? fullDate(album.date) : dateRange(album.firstAt, album.lastAt);
+    countEl.textContent = `${n}${range ? ` · ${range}` : ''}`;
   };
+  const dateBtn = owner ? h('button.btn.sm.ghost.album-date', { onClick: () => editDate() }) : null;
+  const drawDate = () => {
+    if (!dateBtn) return;
+    const photos = dateRange(album.photosFirstAt, album.photosLastAt);
+    dateBtn.replaceChildren(icon('calendar'), album.date ? fullDate(album.date) : photos || 'Add a date');
+    dateBtn.title = album.date ? `Album date${photos ? ` (photos: ${photos})` : ''}. Click to change it.` : 'Set the album’s date, so it sorts by when its photos were taken';
+  };
+  drawDate();
+  async function editDate() {
+    const input = h('input.input', { type: 'date', value: album.date || '', 'aria-label': 'Album date', max: '9999-12-31' });
+    const save = async (date) => {
+      const r = await patch(`/api/albums/${album.id}`, { date });
+      Object.assign(album, { date: r.album.date, firstAt: r.album.firstAt, lastAt: r.album.lastAt });
+      drawDate(); updateCount();
+      toast(date ? 'Album date saved' : 'Album date cleared');
+    };
+    const photos = dateRange(album.photosFirstAt, album.photosLastAt);
+    const m = openModal({
+      title: 'Album date',
+      body: h('div.field', h('label', 'Date'), input,
+        h('p.muted.small', `Albums sort and show by this date. Leave it empty to go by the photos’ dates${photos ? ` (${photos})` : ''}.`)),
+      actions: [
+        { label: 'Cancel' },
+        album.date && { label: 'Clear', onClick: () => save(null) },
+        { label: 'Save', primary: true, onClick: () => save(input.value || null) },
+      ].filter(Boolean),
+    });
+    input.addEventListener('keydown', async (e) => {
+      e.stopPropagation();
+      if (e.key !== 'Enter') return;
+      try { await save(input.value || null); m.close(); } catch (err) { toastError(err); }
+    });
+  }
   sorter.apply();
 
   const moreBtn = h('button.icon-btn', { title: 'More' }, icon('more'));
@@ -269,7 +330,7 @@ export async function albumView(ctx, id) {
         owner ? h('button.btn.primary', { onClick: () => shareAlbumDialog(album, { onChange: drawBadge }) }, icon('share'), 'Share') : null,
         moreBtn),
       titleEl, descEl,
-      h('div.meta', countEl, visBadge, !owner ? h('span', `Shared by ${album.ownerName}`) : null, viewsBadge(album.views))),
+      h('div.meta', countEl, dateBtn, visBadge, !owner ? h('span', `Shared by ${album.ownerName}`) : null, viewsBadge(album.views))),
     grid.photos.length ? null : h('div.empty', h('div.art', icon('image_plus')), h('h2', 'This album is empty'),
       h('p', canAdd ? 'Add photos from your library or drop new ones here.' : 'Nothing has been added yet.'),
       canAdd ? h('div.row', h('button.btn.primary', { onClick: addPhotos }, icon('image_plus'), 'Select photos'), h('button.btn', { onClick: () => pickFiles({ albumId: album.id }) }, icon('upload'), 'Upload')) : null),

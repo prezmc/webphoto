@@ -884,3 +884,8 @@ body.dragging-photos, body.dragging-photos * { cursor: grabbing !important; user
 .grid-2 > * { min-width: 0; }
 .page-head > .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .page-head > .seg button { flex-shrink: 0; }
+
+/* Album date (album page, owners): a quiet button in the meta row. */
+.album-hero .meta .album-date { color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; padding-left: 6px; padding-right: 8px; margin-left: -6px; }
+.album-hero .meta .album-date svg.icon { width: 15px; height: 15px; }
+.modal .field > p.small { margin: 0; }

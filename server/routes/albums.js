@@ -67,8 +67,20 @@ function sharedForSites(rows) {
   });
 }
 
+/** 'YYYY-MM-DD' (a real day) or null; throws on anything else. */
+export function parseAlbumDate(v) {
+  if (v == null || v === '') return null;
+  const s = String(v);
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(`${s}T00:00:00Z`) : NaN;
+  if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== s) throw httpError(400, 'Album date must be a date like 2016-01-31');
+  return s;
+}
+/** The album date as a capture time (wall-clock UTC midnight, like photos' taken_at). */
+const albumDateAt = (a) => (a.album_date ? Date.parse(`${a.album_date}T00:00:00Z`) : null);
+
 export function albumJson(a, role) {
   const cover = coverOf(a);
+  const dateAt = albumDateAt(a);
   const out = {
     id: a.id,
     title: a.title,
@@ -76,8 +88,13 @@ export function albumJson(a, role) {
     ownerName: a.owner_name,
     role,
     count: a.photo_count ?? 0,
-    firstAt: a.first_at,
-    lastAt: a.last_at,
+    // The album's dates: its own date when set, else its photos' range. Sorting and every
+    // display (app, public galleries, website plugin) go by these.
+    firstAt: dateAt ?? a.first_at,
+    lastAt: dateAt ?? a.last_at,
+    date: a.album_date || null,
+    photosFirstAt: a.first_at,
+    photosLastAt: a.last_at,
     cover: cover ? { id: cover.id, version: cover.version } : null,
     coverChosen: !!(a.cover_photo_id && cover?.id === a.cover_photo_id),
     coverFrame: coverFrame(a, cover),
@@ -154,10 +171,11 @@ r.post('/', (req, res) => {
   const title = String(req.body?.title || '').trim().slice(0, 120);
   if (!title) throw httpError(400, 'Album title is required');
   if (Array.isArray(req.body?.photoIds) && req.body.photoIds.length > 5000) throw httpError(400, 'Add at most 5,000 photos at a time');
+  const date = parseAlbumDate(req.body?.date);
   const id = newId();
   const t = now();
-  db.prepare('INSERT INTO albums (id, owner_id, created_by, title, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(id, LIB, req.user.id, title, req.body?.description ? String(req.body.description).slice(0, 2000) : null, t, t);
+  db.prepare('INSERT INTO albums (id, owner_id, created_by, title, description, album_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, LIB, req.user.id, title, req.body?.description ? String(req.body.description).slice(0, 2000) : null, date, t, t);
   addPhotos(id, req.user, req.body?.photoIds);
   audit(req, 'album_created', title);
   res.status(201).json({ album: albumJson(loadAlbumRow(id), 'owner') });
@@ -205,6 +223,7 @@ r.patch('/:id', (req, res) => {
     sets.push('title = ?'); vals.push(t);
   }
   if ('description' in b) { sets.push('description = ?'); vals.push(b.description ? String(b.description).slice(0, 2000) : null); }
+  if ('date' in b) { sets.push('album_date = ?'); vals.push(parseAlbumDate(b.date)); }
   if ('coverPhotoId' in b) {
     const ok = !b.coverPhotoId || db.prepare('SELECT 1 FROM album_photos WHERE album_id = ? AND photo_id = ?').get(album.id, b.coverPhotoId);
     if (!ok) throw httpError(400, 'Cover must be a photo in this album');
