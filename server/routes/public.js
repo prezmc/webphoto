@@ -111,9 +111,14 @@ r.post('/analytics', hitLimiter, (req, res) => {
 });
 
 r.get('/explore', (_req, res) => {
+  // Every public album (there used to be a cap of 200, which hid older ones once a
+  // library had more), newest first by the album's date or its newest photo, the same
+  // order as the Albums page. The order is set here because albums whose share settings
+  // hide dates reach the page without them, so the page can't sort those itself.
   const rows = db.prepare(`SELECT ${ALBUM_COLS} FROM albums a ${ALBUM_CREATOR}
-    WHERE a.visibility = 'public' AND a.share_token IS NOT NULL AND (a.share_expires_at IS NULL OR a.share_expires_at > ?)
-    ORDER BY a.updated_at DESC LIMIT 200`).all(now());
+    WHERE a.visibility = 'public' AND a.share_token IS NOT NULL AND (a.share_expires_at IS NULL OR a.share_expires_at > ?)`).all(now());
+  const when = (a) => (a.album_date ? Date.parse(`${a.album_date}T00:00:00Z`) : a.last_at) ?? -Infinity;
+  rows.sort((a, b) => (when(b) - when(a)) || (b.updated_at - a.updated_at));
   res.json({
     appName: config.appName,
     albums: rows.filter((a) => a.photo_count > 0).map((a) => ({ ...publicAlbum(a), locked: !!a.share_password_hash })),

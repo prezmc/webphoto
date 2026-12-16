@@ -99,7 +99,9 @@ export async function exploreView(root, app, { home = false } = {}) {
       h('div.meta', [a.ownerName, plural(a.count, 'photo'), dateRange(a.firstAt, a.lastAt)].filter(Boolean).join(' · ')));
     const list = h('div');
     const draw = (st) => {
-      const sorted = sortAlbums(albums, st);
+      // Newest/oldest use the server's order: it knows the dates of albums that don't show them.
+      const plain = !st.from && !st.to;
+      const sorted = plain && st.sort === 'newest' ? [...albums] : plain && st.sort === 'oldest' ? [...albums].reverse() : sortAlbums(albums, st);
       list.replaceChildren(sorted.length ? h('div.album-grid', sorted.map(card))
         : h('div.empty', h('div.art', icon('calendar')), h('h2', 'No galleries from these dates'), h('p', 'Try a wider date range.')));
     };
