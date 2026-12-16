@@ -26,7 +26,7 @@ export async function shareView(root, app, token, slug) {
     main.append(h('div.empty', h('div.art', icon('link')), h('h2', e.status === 410 ? 'Link expired' : slug ? 'Gallery not found' : 'Link unavailable'), h('p', e.message)));
     return;
   }
-  const { album, photos } = data;
+  const { album, photos, galleries } = data;
   // Old token links to a public gallery show its readable address instead.
   if (album.slug && location.pathname !== `/g/${album.slug}`) {
     renamedLanding(location.pathname, `/g/${album.slug}`);
@@ -48,9 +48,10 @@ export async function shareView(root, app, token, slug) {
   const sorts = [...(album.customOrder ? [['custom', 'Album order']] : []), ['oldest', 'Oldest first'], ['newest', 'Newest first']];
   const sorter = hasDates ? sortLoaded(grid, { sorts, defaultSort: album.customOrder ? 'custom' : 'oldest' }) : null;
   sorter?.apply();
+  const pager = galleries ? galleryPager(root, app, album, galleries) : null;
   main.append(
     h('div.album-hero',
-      h('h1', album.title),
+      pager ? h('div.hero-title', h('h1', album.title), pager) : h('h1', album.title),
       album.description ? h('p.desc', album.description) : null,
       h('div.meta',
         h('span.row', h('div.avatar', { style: { width: '26px', height: '26px', fontSize: '11px' } }, initials(album.ownerName)), album.ownerName),
@@ -60,6 +61,38 @@ export async function shareView(root, app, token, slug) {
         album.allowDownload && photos.length ? h('button.btn.sm', { onClick: () => downloadUrl(`/api/public/albums/${token}/zip`) }, icon('download'), 'Download all') : null)),
     ...[sorter && photos.length > 1 ? sorter.el : null, sorter?.empty, grid.el].filter(Boolean));
   requestAnimationFrame(() => grid.render());
+}
+
+/**
+ * A public gallery's way around: "Galleries › <title>" in the top bar, and a small pager
+ * by the title to the newer and older galleries (Public galleries' order), also on ← / →.
+ */
+function galleryPager(root, app, album, g) {
+  const home = app.user ? '/explore' : '/';
+  root.querySelector('.public-top .brand')?.after(
+    h('span.crumb-sep'),
+    h('nav.crumbs', { 'aria-label': 'Breadcrumb' },
+      h('a', { href: home, 'data-link': '' }, 'Galleries'), icon('right'), h('span', { 'aria-current': 'page' }, album.title)));
+  const href = (x) => (x.slug ? `/g/${x.slug}` : `/s/${x.token}`);
+  const link = (x, dir) => x && h('a.gal-step', {
+    href: href(x), 'data-link': '', title: `${dir === 'newer' ? 'Newer' : 'Older'} gallery: ${x.title}`,
+    'aria-label': `${dir === 'newer' ? 'Newer' : 'Older'} gallery: ${x.title}`,
+  }, dir === 'newer' ? [icon('left'), h('span', x.title)] : [h('span', x.title), icon('right')]);
+  const newer = link(g.newer, 'newer'), older = link(g.older, 'older');
+  if (!newer && !older) return null;
+  const nav = h('nav.gal-pager', { 'aria-label': `Other galleries (${g.position} of ${g.total})` },
+    ...[newer, newer && older ? h('span.gal-sep', { 'aria-hidden': 'true' }) : null, older].filter(Boolean));
+  // ← / → step through galleries, except while a photo, dialog or text field has the keys.
+  const onKey = (e) => {
+    if (!nav.isConnected) return document.removeEventListener('keydown', onKey);
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    if (document.querySelector('.viewer, .modal, .modal-backdrop')) return;
+    const to = e.key === 'ArrowLeft' ? newer : e.key === 'ArrowRight' ? older : null;
+    if (to) { e.preventDefault(); to.click(); }
+  };
+  document.addEventListener('keydown', onKey);
+  return nav;
 }
 
 function passwordGate(main, info, token, onUnlocked) {

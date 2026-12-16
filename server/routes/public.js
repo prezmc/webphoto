@@ -110,18 +110,34 @@ r.post('/analytics', hitLimiter, (req, res) => {
   } catch { /* unknown or expired album: ignore */ }
 });
 
-r.get('/explore', (_req, res) => {
-  // Every public album (there used to be a cap of 200, which hid older ones once a
-  // library had more), newest first by the album's date or its newest photo, the same
-  // order as the Albums page. The order is set here because albums whose share settings
-  // hide dates reach the page without them, so the page can't sort those itself.
+/**
+ * Every listed public gallery (there used to be a cap of 200, which hid older ones once a
+ * library had more), newest first by the album's date or its newest photo, the same order
+ * as the Albums page. The order is set here because albums whose share settings hide
+ * dates reach the page without them, so the page can't sort those itself.
+ */
+function publicGalleries() {
   const rows = db.prepare(`SELECT ${ALBUM_COLS} FROM albums a ${ALBUM_CREATOR}
     WHERE a.visibility = 'public' AND a.share_token IS NOT NULL AND (a.share_expires_at IS NULL OR a.share_expires_at > ?)`).all(now());
   const when = (a) => (a.album_date ? Date.parse(`${a.album_date}T00:00:00Z`) : a.last_at) ?? -Infinity;
-  rows.sort((a, b) => (when(b) - when(a)) || (b.updated_at - a.updated_at));
+  rows.sort((a, b) => (when(b) - when(a)) || (b.updated_at - a.updated_at) || String(a.id).localeCompare(String(b.id)));
+  return rows.filter((a) => a.photo_count > 0);
+}
+
+/** The galleries either side of a public one on Public galleries, for its pager; null if it isn't listed there. */
+function galleryNeighbours(a) {
+  if (a.visibility !== 'public') return null;
+  const list = publicGalleries();
+  const i = list.findIndex((x) => x.id === a.id);
+  if (i < 0) return null;
+  const link = (x) => (x ? { title: x.title, slug: x.slug, token: x.share_token } : null);
+  return { newer: link(list[i - 1]), older: link(list[i + 1]), position: i + 1, total: list.length };
+}
+
+r.get('/explore', (_req, res) => {
   res.json({
     appName: config.appName,
-    albums: rows.filter((a) => a.photo_count > 0).map((a) => ({ ...publicAlbum(a), locked: !!a.share_password_hash })),
+    albums: publicGalleries().map((a) => ({ ...publicAlbum(a), locked: !!a.share_password_hash })),
   });
 });
 
@@ -139,7 +155,7 @@ r.get('/albums/:token', (req, res) => {
   // In the album's own order: arranged by hand, or oldest first.
   const photos = db.prepare(`SELECT p.* FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
     WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY ${photoOrder(a)}`).all(a.id);
-  res.json({ album: publicAlbum(a), photos: photos.map((p) => publicPhoto(a, p)) });
+  res.json({ album: publicAlbum(a), photos: photos.map((p) => publicPhoto(a, p)), galleries: galleryNeighbours(a) });
 });
 
 r.post('/albums/:token/unlock', unlockLimiter, async (req, res) => {

@@ -146,6 +146,11 @@
 [data-look='gallery'] .album-new .cover { border: 1px solid var(--border); background: transparent; }
 [data-look='gallery'] .album-card .vis span { border-radius: 2px; }
 [data-look='gallery'] .album-hero { padding: 44px 0 34px; text-align: center; border-bottom: 1px solid var(--hair); margin-bottom: 30px; }
+/* Centered title with the gallery pager at the right: an empty first column keeps the title in the middle. */
+[data-look='gallery'] .album-hero .hero-title { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+[data-look='gallery'] .album-hero .hero-title::before { content: ''; }
+[data-look='gallery'] .album-hero .hero-title .gal-pager { justify-self: end; }
+@media (max-width: 640px) { [data-look='gallery'] .album-hero .hero-title { grid-template-columns: 88px minmax(0, 1fr) 88px; gap: 8px; } }
 [data-look='gallery'] .album-hero > .row:first-child { text-align: left; }
 [data-look='gallery'] .album-hero h1 { font-family: var(--serif); font-weight: 400; font-size: 54px; line-height: 1.05; letter-spacing: -.01em; }
 [data-look='gallery'] .album-hero .desc { margin: 14px auto 0; max-width: 620px; font-family: var(--serif); font-style: italic; font-size: 18px; line-height: 1.5; color: var(--text-2); }

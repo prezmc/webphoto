@@ -530,6 +530,27 @@ input[type='range']::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .public-top .brand { padding: 0; font-size: 16px; }
 .public-top .logo { width: 28px; height: 28px; }
 .public-top .logo::after { width: 11px; height: 11px; }
+.public-top .crumb-sep { width: 1px; height: 22px; background: var(--border); flex: none; }
+.public-top .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 15px; }
+.public-top .crumbs a { color: var(--accent); font-weight: 550; white-space: nowrap; }
+.public-top .crumbs a:hover { text-decoration: underline; }
+.public-top .crumbs .icon { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.public-top .crumbs span { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.album-hero .hero-title { display: flex; align-items: center; gap: 16px; }
+.album-hero .hero-title h1 { flex: 1; min-width: 0; }
+.gal-pager { display: flex; align-items: center; gap: 2px; flex: none; font-size: 13px; }
+.gal-step { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; border-radius: 8px; color: var(--muted); max-width: 220px; }
+.gal-step span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gal-step .icon { width: 15px; height: 15px; flex: none; }
+.gal-step:hover { color: var(--text); background: var(--surface-2); }
+.gal-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.gal-sep { width: 1px; height: 16px; background: var(--border); }
+@media (max-width: 640px) {
+  .public-top .crumbs span, .public-top .crumbs .icon { display: none; }
+  .gal-step { width: 40px; height: 40px; padding: 0; justify-content: center; }
+  .gal-step span { display: none; }
+  .gal-step .icon { width: 20px; height: 20px; }
+}
 .public-main { max-width: 1600px; margin: 0 auto; padding: 0 28px 60px; }
 
 /* ---------- Settings / admin ---------- */
