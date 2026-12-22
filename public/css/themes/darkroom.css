@@ -118,13 +118,16 @@
 /* Albums: full-bleed covers with the title laid over a soft scrim. */
 [data-look='darkroom'] .album-grid { gap: 10px; align-items: start; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 [data-look='darkroom'] .album-card { position: relative; }
+/* Title and details sit on the cover, stacked up from its bottom edge, so details that wrap push the title up. */
+[data-look='darkroom'] .album-card:not(.album-new) { display: flex; flex-direction: column; justify-content: flex-end; aspect-ratio: 4 / 3; }
+[data-look='darkroom'] .album-card:not(.album-new) .cover { position: absolute; inset: 0; }
 [data-look='darkroom'] .album-card .cover { aspect-ratio: 4 / 3; border-radius: 6px; box-shadow: none; transition: none; }
 [data-look='darkroom'] .album-card .cover img { transition: transform .8s var(--ease); }
 [data-look='darkroom'] .album-card:hover .cover { transform: none; box-shadow: none; }
 [data-look='darkroom'] .album-card:hover .cover img { transform: scale(calc(var(--fz, 1) * 1.03)); }
 [data-look='darkroom'] .album-card:not(.album-new) .cover::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 50%, rgba(0, 0, 0, .7)); pointer-events: none; }
-[data-look='darkroom'] .album-card:not(.album-new) h3 { position: absolute; left: 16px; right: 16px; bottom: 30px; margin: 0; color: #fff; font-size: 17px; font-weight: 600; letter-spacing: -.01em; pointer-events: none; }
-[data-look='darkroom'] .album-card:not(.album-new) .meta { position: absolute; left: 16px; right: 16px; bottom: 12px; margin: 0; color: rgba(255, 255, 255, .72); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; pointer-events: none; }
+[data-look='darkroom'] .album-card:not(.album-new) h3 { position: relative; margin: 0 16px 2px; color: #fff; font-size: 17px; font-weight: 600; letter-spacing: -.01em; pointer-events: none; }
+[data-look='darkroom'] .album-card:not(.album-new) .meta { position: relative; margin: 0 16px 12px; color: rgba(255, 255, 255, .72); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; pointer-events: none; }
 [data-look='darkroom'] .album-new .cover { border: 1px dashed var(--border); }
 [data-look='darkroom'] .album-new h3 { margin-top: 10px; }
 [data-look='darkroom'] .album-hero { padding: 36px 0 26px; }
@@ -175,8 +178,8 @@
   [data-look='darkroom'] .topbar, [data-look='darkroom'] .content { padding-left: 10px; padding-right: 10px; }
   [data-look='darkroom'] .album-hero h1 { font-size: 32px; }
   [data-look='darkroom'] .album-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
-  [data-look='darkroom'] .album-card:not(.album-new) h3 { font-size: 14px; left: 10px; bottom: 24px; }
-  [data-look='darkroom'] .album-card:not(.album-new) .meta { left: 10px; bottom: 8px; font-size: 10px; }
+  [data-look='darkroom'] .album-card:not(.album-new) h3 { font-size: 14px; margin: 0 10px 1px; }
+  [data-look='darkroom'] .album-card:not(.album-new) .meta { margin: 0 10px 8px; font-size: 10px; }
   [data-look='darkroom'] { --grid-scale: 1.1; }
 }
 @media (prefers-reduced-motion: reduce) {

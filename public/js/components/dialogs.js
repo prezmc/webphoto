@@ -189,6 +189,80 @@ export async function shareAlbumDialog(album, { onChange } = {}) {
   openModal({ title: `Share “${album.title}”`, body, size: 'wide', actions: [{ label: 'Done', primary: true }] });
 }
 
+/** May this person change who the album is shown as belonging to? (The server decides; this hides the option.) */
+export const canChangeOwner = (album, user) => album.role === 'owner' && (user.role === 'admin' || (album.ownerId != null && album.ownerId === user.id));
+
+/**
+ * Change who albums are shown as belonging to, and optionally who their photos are recorded
+ * as added by. skipped: how many selected albums this person can't change. Updates the given
+ * album objects in place; onChange() runs after the change and after an undo.
+ */
+export async function changeOwnerDialog(albums, user, { skipped = 0, onChange } = {}) {
+  let users;
+  try { ({ users } = await get('/api/auth/users')); } catch (e) { return toastError(e); }
+  const one = albums.length === 1;
+  const current = albums.every((a) => a.ownerId === albums[0].ownerId) ? albums[0].ownerId : null;
+  const who = h('select.input', { 'aria-label': 'New owner' },
+    h('option', { value: '' }, 'Choose a person…'),
+    users.map((u) => h('option', { value: u.id }, `${u.displayName} (@${u.username})${u.id === current ? ' · owner now' : ''}`)));
+  const photos = switchEl(false);
+  const photosBox = photos.querySelector('input');
+  photosBox.setAttribute('aria-label', 'Also change who added the photos');
+  const progress = h('p.muted.small.hidden', { role: 'status' });
+  let running = false, stopped = false;
+
+  const change = async () => {
+    const to = users.find((u) => u.id === +who.value);
+    if (!to) { who.focus(); toast('Choose the new owner'); return false; }
+    const withPhotos = photosBox.checked;
+    const list = albums.filter((a) => withPhotos || a.ownerId !== to.id);
+    if (!list.length) { toast(`${one ? 'It already belongs' : 'They all already belong'} to ${to.displayName}`); return false; }
+    const undos = [];
+    let failed = 0, photoCount = 0, error = null;
+    running = true;
+    for (const [i, a] of list.entries()) {
+      if (stopped) break;
+      if (!one) { progress.textContent = `Changing ${i + 1} of ${list.length}…`; progress.classList.remove('hidden'); }
+      try {
+        const r = await put(`/api/albums/${a.id}/owner`, { userId: to.id, photos: withPhotos });
+        Object.assign(a, r.album);
+        photoCount += r.photosChanged;
+        undos.push({ a, token: r.undo });
+      } catch (e) { failed++; error = e; }
+    }
+    running = false;
+    progress.classList.add('hidden');
+    if (!undos.length) { if (error) throw error; return; }
+    onChange?.();
+    const left = list.length - undos.length - failed;
+    const msg = [`${undos.length === 1 ? '1 album now belongs' : `${undos.length.toLocaleString()} albums now belong`} to ${to.displayName}`,
+      withPhotos && `${plural(photoCount, 'photo')} updated`,
+      failed && `${failed} couldn’t be changed`, left && `stopped with ${left} to go`].filter(Boolean).join(' · ');
+    toast(msg, { duration: 10000, action: { label: 'Undo', onClick: async () => {
+      let bad = 0;
+      // Newest first, so a photo in several of the albums ends up as it started.
+      for (const { a, token } of undos.reverse()) {
+        try { Object.assign(a, (await post('/api/albums/owner/undo', { token })).album); } catch { bad++; }
+      }
+      onChange?.();
+      toast(bad ? `${plural(bad, 'album')} couldn’t be changed back` : 'Owner changed back', bad ? { type: 'error' } : undefined);
+    } } });
+  };
+
+  openModal({
+    title: one ? 'Change owner' : `Change owner of ${plural(albums.length, 'album')}`,
+    body: h('div.stack',
+      h('div.field', h('label', 'New owner'), who,
+        h('p.muted.small', `Their name is shown on ${one ? 'the album' : 'the albums'}, including shared and public pages. Everyone here can still see and edit ${one ? 'it' : 'them'} as before.`)),
+      h('div.row', h('div.grow', h('b', 'Also change who added the photos'),
+        h('div.muted.small', `${user.role === 'admin' ? `Every photo in ${one ? 'this album' : 'these albums'}, whoever added it,` : `The photos you added to WebPhoto in ${one ? 'this album' : 'these albums'}`} will say “Added by” the new owner, and count towards their photos and storage in Admin. This also shows in any other album the photos are in. Photos in locked folders aren’t touched.`)), photos),
+      skipped ? h('p.muted.small', `${plural(skipped, 'selected album')} ${skipped === 1 ? 'isn’t' : 'aren’t'} yours, so ${skipped === 1 ? 'it' : 'they'} won’t change.`) : null,
+      progress),
+    actions: [{ label: 'Cancel' }, { label: 'Change owner', primary: true, onClick: change }],
+    onClose: () => { if (running) stopped = true; },
+  });
+}
+
 /**
  * Add photos to an album, a batch at a time, so a big selection is never cut short or
  * sent as one huge request. onProgress(done, total) before each batch. Returns how many

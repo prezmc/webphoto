@@ -2,7 +2,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import { db, now, newId, audit, httpError } from '../db.js';
 import { viewCounts, hadVisitors } from '../analytics.js';
-import { requireAuth, hashPassword } from '../auth.js';
+import { noApiKeys, requireAuth, hashPassword } from '../auth.js';
 import { photoSummary, getViewablePhoto, sendZip } from '../library.js';
 import { LIB } from '../shared-library.js';
 
@@ -29,7 +29,7 @@ export const photoOrder = (a) => (a.custom_order
   ? 'ap.position IS NULL, ap.position, ap.added_at, p.id'
   : 'p.taken_at ASC, p.id ASC');
 
-const ALBUM_COLS = `a.*, COALESCE(u.display_name, 'Shared library') AS owner_name,
+const ALBUM_COLS = `a.*, COALESCE(u.display_name, 'Shared library') AS owner_name, u.id AS owner_user_id,
   (SELECT COUNT(*) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS photo_count,
   (SELECT MIN(p.taken_at) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS first_at,
   (SELECT MAX(p.taken_at) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND p.deleted_at IS NULL) AS last_at`;
@@ -106,6 +106,8 @@ export function albumJson(a, role) {
   };
   if (role === 'owner') {
     Object.assign(out, {
+      // The person shown as the album's owner; null when there's none (e.g. their account was deleted).
+      ownerId: a.owner_user_id == null || a.owner_user_id === LIB ? null : a.owner_user_id,
       shareToken: a.share_token,
       hasPassword: !!a.share_password_hash,
       expiresAt: a.share_expires_at,
@@ -153,7 +155,7 @@ export function syncSlug(id) {
 // Back-fill slugs for public albums created before slugs existed.
 for (const { id } of db.prepare("SELECT id FROM albums WHERE visibility = 'public' AND slug IS NULL").all()) syncSlug(id);
 
-/** Join for ALBUM_COLS: the person who made the album (its owner, for albums from before the shared library). */
+/** Join for ALBUM_COLS: the album's shown owner: who made it, or who it was handed to (see PUT /:id/owner). */
 export const ALBUM_CREATOR = 'LEFT JOIN users u ON u.id = COALESCE(a.created_by, a.owner_id)';
 const loadAlbumRow = (id) => db.prepare(`SELECT ${ALBUM_COLS} FROM albums a ${ALBUM_CREATOR} WHERE a.id = ?`).get(id);
 
@@ -333,6 +335,64 @@ r.put('/:id/sharing', async (req, res) => {
     .run(visibility, token, pwHash, expires, allowDownload, meta, now(), album.id);
   syncSlug(album.id);
   audit(req, 'album_sharing', `${album.title}: ${visibility}${pwHash ? ' (password)' : ''}`);
+  res.json({ album: albumJson(loadAlbumRow(album.id), 'owner') });
+});
+
+// ---- Owner shown on the album ----
+// Albums belong to the shared library (owner_id stays LIB); the owner people see is created_by.
+// Admins can change it on any album, others on albums shown as theirs. Not for API keys: they
+// can't see who has an account here. updated_at is left alone, so albums keep their place in
+// "Recently updated" and in Public galleries.
+
+// Changes that can still be undone: token -> what to put back. Kept here because someone who
+// gives an album away may no longer change it, and its photos can have had different uploaders.
+const UNDO_MS = 10 * 60000;
+const ownerUndo = new Map();
+
+r.put('/:id/owner', noApiKeys, (req, res) => {
+  const { album } = requireAlbum(req.params.id, req.user, ['owner']);
+  const admin = req.user.role === 'admin';
+  if (!admin && (album.created_by ?? album.owner_id) !== req.user.id) throw httpError(403, 'Only an administrator or the album’s owner can change its owner');
+  const uid = req.body?.userId;
+  const to = Number.isInteger(uid) && db.prepare("SELECT id, username FROM users WHERE id = ? AND role != 'library' AND disabled = 0").get(uid);
+  if (!to) throw httpError(400, 'Choose someone with an active account on this server');
+
+  // Optionally also who the album's photos (and their Live Photo clips) are recorded as added by.
+  // Never locked or deleted ones; people who aren't admins can only hand over photos they added.
+  const photos = req.body?.photos === true ? db.prepare(`SELECT id, uploaded_by FROM photos
+    WHERE id IN (SELECT photo_id FROM album_photos WHERE album_id = ?
+      UNION SELECT c.id FROM album_photos ap JOIN photos c ON c.live_photo_id = ap.photo_id WHERE ap.album_id = ?)
+    AND owner_id = ? AND locked = 0 AND deleted_at IS NULL AND uploaded_by IS NOT ?
+    ${admin ? '' : 'AND uploaded_by = ?'}`).all(...[album.id, album.id, LIB, to.id, ...(admin ? [] : [req.user.id])]) : [];
+  db.transaction(() => {
+    db.prepare('UPDATE albums SET created_by = ? WHERE id = ?').run(to.id, album.id);
+    const set = db.prepare('UPDATE photos SET uploaded_by = ? WHERE id = ?');
+    for (const p of photos) set.run(to.id, p.id);
+  })();
+
+  const t = now();
+  for (const [k, u] of ownerUndo) if (u.until < t) ownerUndo.delete(k);
+  const undo = crypto.randomBytes(18).toString('base64url');
+  ownerUndo.set(undo, { by: req.user.id, until: t + UNDO_MS, albumId: album.id, from: album.created_by, to: to.id, photos });
+  audit(req, 'album_owner', `${album.title}: ${to.username}${photos.length ? ` (and ${photos.length} photos)` : ''}`);
+  res.json({ album: albumJson(loadAlbumRow(album.id), 'owner'), photosChanged: photos.length, undo });
+});
+
+r.post('/owner/undo', noApiKeys, (req, res) => {
+  const token = String(req.body?.token || '');
+  const u = ownerUndo.get(token);
+  if (!u || u.by !== req.user.id || u.until < now()) throw httpError(410, 'This change can’t be undone any more');
+  const album = db.prepare('SELECT * FROM albums WHERE id = ?').get(u.albumId);
+  if (!album) throw httpError(404, 'Album not found');
+  if (album.created_by !== u.to) throw httpError(409, 'The album’s owner was changed again since');
+  db.transaction(() => {
+    db.prepare('UPDATE albums SET created_by = ? WHERE id = ?').run(u.from, album.id);
+    // Only photos still as this change left them, and not any locked since.
+    const set = db.prepare('UPDATE photos SET uploaded_by = ? WHERE id = ? AND uploaded_by = ? AND owner_id = ? AND locked = 0');
+    for (const p of u.photos) set.run(p.uploaded_by, p.id, u.to, LIB);
+  })();
+  ownerUndo.delete(token);
+  audit(req, 'album_owner', `${album.title}: change undone`);
   res.json({ album: albumJson(loadAlbumRow(album.id), 'owner') });
 });
 

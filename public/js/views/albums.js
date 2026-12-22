@@ -2,7 +2,7 @@ import { h, icon, toast, toastError, confirmDialog, plural, dateRange, popover, 
 import { get, post, put, patch, del, libraryUrls, canEdit } from '../api.js';
 import { PhotoGrid } from '../components/grid.js';
 import { openViewer } from '../components/viewer.js';
-import { shareAlbumDialog, photoPicker, addToAlbumDialog, addPhotosToAlbum } from '../components/dialogs.js';
+import { shareAlbumDialog, photoPicker, addToAlbumDialog, addPhotosToAlbum, canChangeOwner, changeOwnerDialog } from '../components/dialogs.js';
 import { pickFiles, onUploaded } from '../components/upload.js';
 import { coverImg, coverEditor } from '../cover.js';
 import { sortBar, sortLoaded, sortAlbums, readSort, PHOTO_SORTS, ALBUM_SORTS } from '../components/sortbar.js';
@@ -39,8 +39,8 @@ const fullDate = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined,
 
 const VIS_BADGE = { link: ['link', 'Link'], public: ['globe', 'Public'] };
 
-/** sel (your own albums only): { has(id), toggle(id), active() } — while any are selected, clicks select. */
-function albumCard(a, ctx, sel = null) {
+/** sel (your own albums only): { has(id), toggle(id), active() } — while any are selected, clicks select. showOwner: name the owner. */
+function albumCard(a, ctx, sel = null, showOwner = false) {
   const vis = VIS_BADGE[a.visibility];
   const on = !!sel?.has(a.id);
   return h('div.album-card', {
@@ -55,7 +55,7 @@ function albumCard(a, ctx, sel = null) {
       a.cover ? coverImg(libraryUrls.img, a.cover, a.coverFrame) : h('div.ph', icon('image')),
       h('div.vis', vis ? h('span.badge', icon(vis[0]), vis[1]) : null, a.role === 'owner' && a.memberCount ? h('span.badge', icon('users'), a.memberCount) : null)),
     h('h3', a.title),
-    h('div.meta', [plural(a.count, 'item'), a.role !== 'owner' ? `Shared by ${a.ownerName}` : dateRange(a.firstAt, a.lastAt)].filter(Boolean).join(' · ')));
+    h('div.meta', [plural(a.count, 'item'), a.role !== 'owner' ? `Shared by ${a.ownerName}` : dateRange(a.firstAt, a.lastAt), a.role === 'owner' && showOwner && a.ownerName].filter(Boolean).join(' · ')));
 }
 
 export async function albumsView(ctx) {
@@ -107,6 +107,8 @@ export async function albumsView(ctx) {
     const redraw = () => { draw(order); showSelection(); };
     function showSelection() {
       if (!selected.size) return ctx.setSelection(null);
+      const picked = albums.filter((a) => selected.has(a.id));
+      const mine = picked.filter((a) => canChangeOwner(a, ctx.user));
       ctx.setSelection({
         count: selected.size,
         onClear: () => { selected.clear(); redraw(); },
@@ -115,7 +117,10 @@ export async function albumsView(ctx) {
           { icon: 'globe', label: 'Make public', onClick: () => setVisibility('public') },
           { icon: 'link', label: 'Share via link', onClick: () => setVisibility('link') },
           { icon: 'lock', label: 'Make private', onClick: () => setVisibility('private') },
-        ],
+          mine.length && { icon: 'user', label: 'Change owner…', onClick: () => changeOwnerDialog(mine, ctx.user, {
+            skipped: picked.length - mine.length, onChange: () => { selected.clear(); redraw(); },
+          }) },
+        ].filter(Boolean),
       });
     }
     async function setVisibility(visibility, list = albums.filter((a) => selected.has(a.id)), { undo = true } = {}) {
@@ -155,10 +160,12 @@ export async function albumsView(ctx) {
       const mine = sorted.filter((a) => a.role === 'owner');
       const shared = sorted.filter((a) => a.role !== 'owner');
       const dated = st.from || st.to;
+      // Name the owners once the albums aren't all yours.
+      const showOwner = mine.some((a) => a.ownerId !== ctx.user.id);
       list.replaceChildren(...[
         h('div.album-grid',
           dated ? null : h('div.album-card.album-new', { onClick: createAlbum }, h('div.cover', icon('plus')), h('h3', 'New album'), h('div.meta', ' ')),
-          mine.map((a) => albumCard(a, ctx, sel))),
+          mine.map((a) => albumCard(a, ctx, sel, showOwner))),
         dated && !sorted.length ? h('div.empty', h('div.art', icon('calendar')), h('h2', 'No albums from these dates'), h('p', 'Albums show up here when any of their photos fall in the range.')) : null,
         shared.length ? h('div.section-title', 'Shared with you') : null,
         shared.length ? h('div.album-grid', shared.map((a) => albumCard(a, ctx))) : null].filter(Boolean));
@@ -257,6 +264,9 @@ export async function albumView(ctx, id) {
     visBadge.replaceChildren(v ? h('span.badge.accent', icon(v[0]), v[1] === 'Public' ? 'Public gallery' : 'Shared via link') : h('span.badge', icon('lock'), 'Private'));
   };
   drawBadge();
+  const ownerEl = h('span');
+  const drawOwner = () => { ownerEl.textContent = `${owner ? 'By' : 'Shared by'} ${album.ownerName}`; };
+  drawOwner();
   const countEl = h('span');
   const updateCount = () => {
     const total = shownInfo?.filtered ? shownInfo.total - (shownInfo.shown - grid.photos.length) : grid.photos.length;
@@ -312,6 +322,7 @@ export async function albumView(ctx, id) {
       try { await del(`/api/albums/${album.id}/order`); toast('Album shows oldest first'); ctx.navigate(`/albums/${album.id}`); } catch (e) { toastError(e); }
     } },
     album.shareToken && album.visibility !== 'private' && { icon: 'eye', label: 'View shared page', onClick: () => window.open(album.slug ? `/g/${album.slug}` : `/s/${album.shareToken}`, '_blank', 'noopener') },
+    canChangeOwner(album, ctx.user) && { icon: 'user', label: 'Change owner…', onClick: () => changeOwnerDialog([album], ctx.user, { onChange: drawOwner }) },
     owner && '-',
     owner && { icon: 'trash', label: 'Delete album', danger: true, onClick: async () => {
       if (!(await confirmDialog({ title: 'Delete this album?', message: 'Photos stay in your library — only the album is removed.', confirmLabel: 'Delete album', danger: true }))) return;
@@ -330,7 +341,7 @@ export async function albumView(ctx, id) {
         owner ? h('button.btn.primary', { onClick: () => shareAlbumDialog(album, { onChange: drawBadge }) }, icon('share'), 'Share') : null,
         moreBtn),
       titleEl, descEl,
-      h('div.meta', countEl, dateBtn, visBadge, !owner ? h('span', `Shared by ${album.ownerName}`) : null, viewsBadge(album.views))),
+      h('div.meta', countEl, dateBtn, visBadge, ownerEl, viewsBadge(album.views))),
     grid.photos.length ? null : h('div.empty', h('div.art', icon('image_plus')), h('h2', 'This album is empty'),
       h('p', canAdd ? 'Add photos from your library or drop new ones here.' : 'Nothing has been added yet.'),
       canAdd ? h('div.row', h('button.btn.primary', { onClick: addPhotos }, icon('image_plus'), 'Select photos'), h('button.btn', { onClick: () => pickFiles({ albumId: album.id }) }, icon('upload'), 'Upload')) : null),

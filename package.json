@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node test/security.test.mjs && node test/captions.test.mjs && node test/analytics.test.mjs && node test/album-add.test.mjs && node test/album-date.test.mjs"
+    "test": "node test/security.test.mjs && node test/captions.test.mjs && node test/analytics.test.mjs && node test/album-add.test.mjs && node test/album-date.test.mjs && node test/album-owner.test.mjs"
   },
   "engines": {
     "node": ">=20"
