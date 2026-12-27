@@ -14,7 +14,7 @@ browsing stays fast even when the NAS is slow (or briefly offline).
 | **Editing** | Non-destructive: crop with aspect presets, rotate, flip, brightness, contrast, saturation, warmth, 10 filters. The preview uses the same colour math as the server, so what you see is what you save. Originals are never modified, and you can revert at any time. |
 | **Sizing / export** | Download the original, or a rendered copy at full, 2048 px, 1080 px or a custom width, as JPEG, WebP, PNG or AVIF with adjustable quality. Albums and selections download as zip files. |
 | **Albums** | Create, rename, add descriptions, pick a cover, add from a picker or upload straight into an album. The owner's name on an album can be changed to another person here, for one album or many at once (admins, or the album's owner) |
-| **Sharing** | Each album can be **Private**, **Anyone with the link**, or **Public gallery**. Public galleries get a readable address like `/g/summer-trip`; "anyone with the link" albums keep an unguessable token. Visitors who aren't signed in land on the public galleries at `/`, with a **Sign in** button for the private library. If nothing is public, `/` goes straight to sign-in. Links can have a password, an expiry date and a downloads on/off switch, and can be reset. Each shared album also chooses which photo details viewers see: date taken and captions (on by default), file names, camera & settings, and location (off by default). Downloads are the original files, which keep their embedded metadata. You can also share with other users on the server as *viewer* or *contributor*. |
+| **Sharing** | Each album can be **Private**, **Anyone with the link**, or **Public gallery**. Public galleries get a readable address like `/g/summer-trip`; "anyone with the link" albums keep an unguessable token. Visitors who aren't signed in land on the public galleries at `/`, with a **Sign in** button for the private library. If nothing is public, `/` goes straight to sign-in. Links can have a password, an expiry date and a downloads on/off switch, and can be reset. Each shared album also chooses which photo details viewers see: date taken and captions (on by default), file names, camera & settings, and location (off by default). Unless location is shown, visitors' downloads (single files and "Download all") and videos have it removed, along with the rest of the embedded metadata; signed-in admins still download the originals. You can also share with other users on the server as *viewer* or *contributor*. |
 | **Security** | bcrypt passwords, two-step sign-in with an authenticator app or passkeys, one-time recovery codes, passwordless passkey sign-in, optional "require two-step for everyone" policy, per-account brute-force backoff on every secret (passwords, codes, PINs, share passwords, app passwords, API keys), HttpOnly SameSite session cookies stored hashed, session list with remote sign-out, CSRF header check, strict CSP and Helmet headers, path-traversal guards, audit log. See [Security](#security). |
 | **Smart search** | Local AI search: type “dog on the beach” or “snowy mountains” and get matching photos, even with no tags or captions. Runs fully offline in a separate `webphoto-ml` container using the CLIP model. Exact text matches (file name, camera, album) come first. |
 | **Formats** | JPEG, PNG, WebP, AVIF, GIF, TIFF, **HEIC/HEIF** (iPhone, decoded in-process) and **camera RAW** (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and more; embedded preview, or full decode with dcraw). Decoded sources are cached. |
@@ -173,7 +173,7 @@ All settings are environment variables; see `.env.example`.
 | `PREWARM_PREVIEWS` / `PREWARM_MAX_PERCENT` | `true` / `80` | Background preview pre-generation, and how full the disk cache may get from it |
 | `RENDER_CONCURRENCY` | CPU count (≤ 8) | Parallel renders |
 | `MAX_UPLOAD_MB` | `2048` | Per-file upload limit |
-| `VIDEO_CACHE_MB` | `10240` | Space for H.264 copies of videos browsers can't play |
+| `VIDEO_CACHE_MB` | `10240` | Space for H.264 copies of videos browsers can't play, and for the location-free copies visitors to shared albums get |
 | `FACES` | `true` | Face grouping (needs the ML service) |
 | `MAP_TILE_URL` / `MAP_ATTRIBUTION` | OpenStreetMap | Tile server for the Places map |
 | `TRASH_DAYS` | `30` | Auto-purge of trashed photos |
@@ -287,9 +287,11 @@ you lift a block. Failures and blocks are also recorded in the audit log.
   browsers can't send cross-site.
 * API keys are refused by the admin, account-security, locked-folder and
   key-management routes, whatever the URL's letter case.
-* Album members and public visitors get originals with the owner's edits applied
-  and no location metadata (when the share hides location). Only the owner can
-  fetch the unedited image.
+* Visitors to shared albums get photos with the edits applied and videos copied
+  without metadata when the share hides location, one at a time or as a zip. If a
+  file can't be cleaned it is left out, never sent as it is. People with an account
+  on the server download the originals from the library, and admins from shared
+  pages too.
 * Zip downloads strip folder names from entries.
 * ffmpeg only reads local files with known video formats, so a crafted "video"
   can't make the server fetch URLs.

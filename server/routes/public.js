@@ -75,6 +75,8 @@ function publicPhoto(a, p, { details = false } = {}) {
   if (m.location && p.gps_lat != null && p.gps_lng != null) { out.gps = { lat: p.gps_lat, lng: p.gps_lng }; out.place = d.place; }
   return out;
 }
+/** Admins get the untouched originals from shared pages too, location included, as they do in the library. */
+const wantsOriginals = (req) => req.user?.role === 'admin';
 /** File name used for downloads: the real one, or a neutral one when file names are hidden. */
 const downloadName = (a, p, i) => (shareMeta(a).filename ? p.filename
   : `photo-${String(i ?? p.id).padStart(i == null ? 0 : 3, '0')}${path.extname(p.filename || '').toLowerCase()}`);
@@ -204,7 +206,7 @@ r.get('/albums/:token/photos/:id/video', async (req, res) => {
   const a = loadShare(req.params.token);
   requireUnlocked(req, a);
   allowEmbed(res, a);
-  await sendVideo(req, res, sharedPhoto(a, req.params.id), { compat: req.query.compat === '1' });
+  await sendVideo(req, res, sharedPhoto(a, req.params.id), { compat: req.query.compat === '1', clean: !shareMeta(a).location });
 });
 
 r.get('/albums/:token/photos/:id/live', async (req, res) => {
@@ -213,7 +215,7 @@ r.get('/albums/:token/photos/:id/live', async (req, res) => {
   const p = sharedPhoto(a, req.params.id);
   const clip = p.live_video_id && db.prepare('SELECT * FROM photos WHERE id = ? AND live_photo_id = ? AND deleted_at IS NULL AND locked = 0').get(p.live_video_id, p.id);
   if (!clip) throw httpError(404, 'Not a Live Photo');
-  await sendVideo(req, res, clip, { compat: req.query.compat === '1' });
+  await sendVideo(req, res, clip, { compat: req.query.compat === '1', clean: !shareMeta(a).location });
 });
 
 r.get('/albums/:token/photos/:id/original', async (req, res) => {
@@ -225,7 +227,7 @@ r.get('/albums/:token/photos/:id/original', async (req, res) => {
   const site = embedReferrer(req);
   recordView(req, { kind: 'download', albumId: a.id, photoId: p.id, ...(site ? { source: 'embed', refHost: site.host, refPath: site.path } : { source: 'internal' }) });
   // Hidden location or edits: send the edited photo without metadata instead of the raw file.
-  if (!shareMeta(a).location || p.edits) return sendCleanOriginal(res, { ...p, filename: downloadName(a, p) }, { stripLocation: !shareMeta(a).location });
+  if (!wantsOriginals(req) && (!shareMeta(a).location || p.edits)) return sendCleanOriginal(res, { ...p, filename: downloadName(a, p) }, { stripLocation: !shareMeta(a).location });
   await sendOriginal(res, { ...p, filename: downloadName(a, p) });
 });
 
@@ -236,7 +238,8 @@ r.get('/albums/:token/zip', async (req, res) => {
   const photos = db.prepare(`SELECT p.* FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
     WHERE ap.album_id = ? AND p.deleted_at IS NULL AND p.locked = 0 ORDER BY p.taken_at ASC, p.id ASC`).all(a.id);
   recordView(req, { kind: 'zip', albumId: a.id, source: 'internal' });
-  await sendZip(res, photos.map((p, i) => ({ ...p, filename: downloadName(a, p, i + 1) })), `${a.title}.zip`);
+  await sendZip(res, photos.map((p, i) => ({ ...p, filename: downloadName(a, p, i + 1) })), `${a.title}.zip`,
+    { clean: wantsOriginals(req) ? null : { stripLocation: !shareMeta(a).location } });
 });
 
 export default r;

@@ -139,8 +139,9 @@ export async function shareAlbumDialog(album, { onChange } = {}) {
       h('div.label', 'Details shown to viewers'),
       ...META.map(([k, label, sub]) => h('div.row', h('div.grow', h('b', label), h('div.muted.small', sub)),
         switchEl(!!m[k], (v) => put(`/api/albums/${album.id}/sharing`, { shareMeta: { [k]: v } })
-          .then((r) => { Object.assign(album, r.album); onChange?.(album); }).catch(toastError)))),
-      album.allowDownload ? h('div.muted.small', 'Downloads (and videos) are the original files, which keep everything the camera embedded in them, including location if it was recorded. Photos viewed on the page never include it.') : null);
+          .then((r) => { Object.assign(album, r.album); onChange?.(album); if (k === 'location') draw(); }).catch(toastError)))),
+      album.allowDownload ? h('div.muted.small', m.location ? 'Visitors’ downloads keep what the camera recorded in the file, including where it was taken.'
+        : 'Visitors’ downloads and videos have their location and other camera details removed. Admins who are signed in still download the originals.') : null);
   };
   const draw = () => {
     const opts = VIS.map(([k, ic, label, sub]) => h('div.option', {
@@ -157,7 +158,7 @@ export async function shareAlbumDialog(album, { onChange } = {}) {
       state.passwordOn ? h('div.row',
         h('input.input', { type: 'password', placeholder: album.hasPassword ? 'Enter a new password to change it' : 'Share password', value: state.password, onInput: (e) => { state.password = e.target.value; } }),
         h('button.btn', { onClick: () => save().then(() => toast('Password saved')).catch(toastError) }, 'Set')) : null,
-      h('div.row', h('div.grow', h('b', 'Allow downloads'), h('div.muted.small', 'Let viewers download original files')),
+      h('div.row', h('div.grow', h('b', 'Allow downloads'), h('div.muted.small', 'Let viewers download full-size photos and videos')),
         switchEl(state.allowDownload, (v) => { state.allowDownload = v; save().catch(toastError); })),
       h('div.row', h('div.grow', h('b', 'Link expires'), h('div.muted.small', 'Leave empty to never expire')),
         h('input.input', { type: 'date', value: state.expires, style: { width: '170px' }, onChange: (e) => { state.expires = e.target.value; save().catch(toastError); } })),

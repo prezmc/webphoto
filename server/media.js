@@ -224,11 +224,35 @@ export async function transcodeVideo(file, outFile) {
   const tmp = `${outFile}.part.mp4`;
   await fsp.mkdir(path.dirname(outFile), { recursive: true });
   await run(FFMPEG, ['-v', 'error', '-y', ...SAFE_INPUT, '-i', file,
-    '-map', '0:v:0', '-map', '0:a:0?',
+    '-map', '0:v:0', '-map', '0:a:0?', '-map_metadata', '-1', '-map_chapters', '-1', // no location: visitors get these too
     '-vf', "scale='if(gt(iw,ih),min(1920,iw),-2)':'if(gt(iw,ih),-2,min(1920,ih))'",
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', tmp], { timeout: 6 * 3600000, maxBytes: 1024 * 1024 });
   await fsp.rename(tmp, outFile);
+}
+
+// Extension → ffmpeg container for metadata-free copies; anything else becomes Matroska.
+const CLEAN_FORMATS = { '.mp4': 'mp4', '.m4v': 'mp4', '.mov': 'mov', '.qt': 'mov', '.3gp': '3gp', '.3g2': '3g2', '.mkv': 'matroska', '.webm': 'webm',
+  '.avi': 'avi', '.mts': 'mpegts', '.m2ts': 'mpegts', '.ts': 'mpegts', '.wmv': 'asf', '.mpg': 'mpeg', '.mpeg': 'mpeg' };
+export const cleanVideoExt = (name) => { const e = path.extname(name || '').toLowerCase(); return CLEAN_FORMATS[e] ? e : '.mkv'; };
+
+/**
+ * Copy a video without its metadata (location, camera, dates) at outFile. Picture and sound are
+ * copied as they are, so it's quick and loses no quality. Only the main video and audio tracks
+ * are kept: phones and action cameras also store GPS in extra data tracks.
+ */
+export async function stripVideo(file, outFile) {
+  const ext = path.extname(outFile), format = CLEAN_FORMATS[ext];
+  const tmp = `${outFile}.part${ext}`;
+  await fsp.mkdir(path.dirname(outFile), { recursive: true });
+  try {
+    await run(FFMPEG, ['-v', 'error', '-y', ...SAFE_INPUT, '-i', file,
+      '-map', '0:V:0', '-map', '0:a:0?', '-c', 'copy', '-map_metadata', '-1', '-map_chapters', '-1',
+      '-strict', 'unofficial', // keeps Dolby Vision
+      ...(['mp4', 'mov', '3gp', '3g2'].includes(format) ? ['-movflags', '+faststart'] : []),
+      '-f', format, tmp], { timeout: 30 * 60000, maxBytes: 1024 * 1024 });
+    await fsp.rename(tmp, outFile);
+  } catch (e) { await fsp.unlink(tmp).catch(() => {}); throw e; }
 }
 
 export const fileExists = (f) => fs.promises.access(f).then(() => true, () => false);
