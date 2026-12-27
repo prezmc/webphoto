@@ -19,8 +19,11 @@
 # Kept in sync with ml/build-libvips.sh (separate Docker build context).
 set -eu
 
+# Versions and the SHA-256 of their source archives: change them together.
 VIPS_VERSION="${VIPS_VERSION:-8.18.8}"
+VIPS_SHA256="${VIPS_SHA256:-7871fc98498d90879d866b7de46cb52209dc859de7662dd6f596e7b0ff95014b}"
 HWY_VERSION="${HWY_VERSION:-1.2.0}"
+HWY_SHA256="${HWY_SHA256:-58e9d5d41d6573ad15245ad76aec53a69499ca7480c092d899c4424812ed906f}"
 PREFIX=/opt/vips
 mkdir -p "$PREFIX"
 : > "$PREFIX/runtime-packages"
@@ -38,9 +41,16 @@ apt-get install -y --no-install-recommends \
   libwebp-dev libtiff-dev libexif-dev liblcms2-dev libheif-dev libimagequant-dev \
   libcgif-dev
 
+# fetch URL SHA256 FILE: download, and stop the build if the contents changed.
+fetch() {
+  curl -fsSL --retry 3 -o "$3" "$1"
+  echo "$2  $3" | sha256sum -c -
+}
+
 cd /tmp
 # Highway (static, position-independent: linked into libvips, nothing to ship).
-curl -fsSL "https://github.com/google/highway/archive/refs/tags/${HWY_VERSION}.tar.gz" | tar -xz
+fetch "https://github.com/google/highway/releases/download/${HWY_VERSION}/highway-${HWY_VERSION}.tar.gz" "$HWY_SHA256" highway.tar.gz
+tar -xzf highway.tar.gz && rm highway.tar.gz
 cmake -S "highway-${HWY_VERSION}" -B hwy-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_TESTING=OFF -DHWY_ENABLE_TESTS=OFF \
@@ -49,7 +59,8 @@ cmake --build hwy-build && cmake --install hwy-build
 rm -rf "highway-${HWY_VERSION}" hwy-build
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
 
-curl -fsSL "https://github.com/libvips/libvips/releases/download/v${VIPS_VERSION}/vips-${VIPS_VERSION}.tar.xz" | tar -xJ
+fetch "https://github.com/libvips/libvips/releases/download/v${VIPS_VERSION}/vips-${VIPS_VERSION}.tar.xz" "$VIPS_SHA256" vips.tar.xz
+tar -xJf vips.tar.xz && rm vips.tar.xz
 cd "vips-${VIPS_VERSION}"
 meson setup build --prefix="$PREFIX" --libdir=lib --buildtype=release \
   -Dintrospection=disabled -Dmodules=disabled -Dexamples=false -Ddeprecated=false \
@@ -63,11 +74,15 @@ cd /tmp && rm -rf "vips-${VIPS_VERSION}"
 echo "$PREFIX/lib" > /etc/ld.so.conf.d/vips.conf
 ldconfig
 
-# Runtime libraries needed by libvips, as Debian package names.
+# Runtime libraries needed by libvips, as Debian package names, plus libheif's AVIF
+# encoder: a plugin loaded at run time (so ldd can't see it) that libheif1 only recommends.
+{
+echo libheif-plugin-aomenc
 for lib in $(ldd "$PREFIX"/lib/libvips.so.42 "$PREFIX"/lib/libvips-cpp.so.42 | awk '/=> \//{print $3}' | sort -u); do
   case "$lib" in "$PREFIX"/*) continue ;; esac
   dpkg -S "*/$(basename "$lib")" 2>/dev/null | head -n1 | cut -d: -f1
-done | sort -u > "$PREFIX/runtime-packages"
+done
+} | sort -u > "$PREFIX/runtime-packages"
 
 echo "[libvips] built $("$PREFIX"/bin/vips --version) for baseline x86-64; runtime packages:"
 tr '\n' ' ' < "$PREFIX/runtime-packages"; echo

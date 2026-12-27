@@ -1,5 +1,5 @@
 # ---- dependencies (native modules: sharp, better-sqlite3) ----
-FROM node:22-bookworm-slim AS deps
+FROM node:22-trixie-slim AS deps
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
@@ -13,13 +13,13 @@ RUN npm ci --omit=dev --no-audit --no-fund && build-sharp.sh
 # ---- country database for visitor analytics (DB-IP Lite, CC BY 4.0) ----
 # Downloaded fresh on every build (the build date busts the cache); optional: a failed
 # download only means no countries in Admin → Analytics.
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS geo
+FROM --platform=$BUILDPLATFORM node:22-trixie-slim AS geo
 ARG WEBPHOTO_BUILD_DATE=
 COPY docker/fetch-geoip.mjs /fetch-geoip.mjs
 RUN mkdir -p /geo && echo "build ${WEBPHOTO_BUILD_DATE}" && node /fetch-geoip.mjs /geo/dbip-country-lite.mmdb
 
 # ---- runtime ----
-FROM node:22-bookworm-slim
+FROM node:22-trixie-slim
 # cifs-utils: optional in-container SMB mount (see docker-compose.smb-direct.yml)
 # tini: proper signal handling / zombie reaping
 # ffmpeg: video posters, metadata and H.264 conversion; dcraw: full RAW decoding;

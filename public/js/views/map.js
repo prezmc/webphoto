@@ -11,8 +11,7 @@ function loadLeaflet() {
   const css = (href) => document.head.append(h('link', { rel: 'stylesheet', href }));
   const js = (src) => new Promise((res, rej) => document.head.append(h('script', { src, onLoad: res, onError: () => rej(new Error(`Could not load ${src}`)) })));
   css('/vendor/leaflet/leaflet.css');
-  css('/vendor/markercluster/MarkerCluster.css');
-  leafletReady = js('/vendor/leaflet/leaflet.js').then(() => js('/vendor/markercluster/leaflet.markercluster.js'));
+  leafletReady = js('/vendor/leaflet/leaflet.js').then(() => js('/vendor/markercluster/leaflet.markercluster-global.js'));
   return leafletReady;
 }
 

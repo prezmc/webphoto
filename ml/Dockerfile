@@ -1,7 +1,7 @@
 # WebPhoto ML service — local CLIP embeddings for smart search (CPU, ONNX Runtime).
 
 # ---- dependencies ----
-FROM node:22-bookworm-slim AS deps
+FROM node:22-trixie-slim AS deps
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
@@ -14,7 +14,7 @@ COPY package.json package-lock.json ./
 RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --omit=dev --no-audit --no-fund && build-sharp.sh
 
 # ---- runtime ----
-FROM node:22-bookworm-slim
+FROM node:22-trixie-slim
 COPY --from=deps /opt/vips /opt/vips
 RUN apt-get update && apt-get install -y --no-install-recommends $(cat /opt/vips/runtime-packages) \
     && rm -rf /var/lib/apt/lists/* \

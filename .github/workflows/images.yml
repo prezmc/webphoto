@@ -2,12 +2,18 @@
 # Container Registry, so servers can pull them instead of building:
 #   ghcr.io/<owner>/webphoto:latest
 #   ghcr.io/<owner>/webphoto-ml:latest
+#
+# Pushes reuse cached layers. The weekly run (and a manual one) builds without the
+# cache, so the images pick up Debian's security fixes and the newest Node 22 even
+# when nothing in the repo changed; it also refreshes the cache for later pushes.
 name: Publish images
 
 on:
   push:
     branches: [main]
     tags: ['v*']
+  schedule:
+    - cron: '23 5 * * 1' # Mondays, 05:23 UTC
   workflow_dispatch:
 
 permissions:
@@ -37,6 +43,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Scheduled and manual runs have no head commit to take a date from.
+      - id: date
+        run: echo "built=${COMMIT_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" >> "$GITHUB_OUTPUT"
+        env:
+          COMMIT_DATE: ${{ github.event.head_commit.timestamp }}
+
       - id: meta
         uses: docker/metadata-action@v5
         with:
@@ -44,7 +56,8 @@ jobs:
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
-            type=sha,format=short
+            type=sha,format=short,enable=${{ github.event_name == 'push' }}
+            type=raw,value={{date 'YYYYMMDD'}},enable=${{ github.event_name != 'push' }}
 
       - uses: docker/build-push-action@v6
         with:
@@ -55,6 +68,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             WEBPHOTO_COMMIT=${{ github.sha }}
-            WEBPHOTO_BUILD_DATE=${{ github.event.head_commit.timestamp }}
+            WEBPHOTO_BUILD_DATE=${{ steps.date.outputs.built }}
+          pull: true
+          no-cache: ${{ github.event_name != 'push' }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}

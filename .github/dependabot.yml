@@ -1,0 +1,31 @@
+# Weekly update pull requests. Merging one to main publishes new images.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories: ['/', '/ml']
+    schedule:
+      interval: weekly
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Must stay the version @huggingface/transformers depends on, or ml/ installs two
+      # copies: update it by hand together with transformers.
+      - dependency-name: onnxruntime-node
+
+  - package-ecosystem: docker
+    directories: ['/', '/ml']
+    schedule:
+      interval: weekly
+    ignore:
+      # Moving to another Node major is a deliberate step.
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

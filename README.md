@@ -85,6 +85,8 @@ and `ghcr.io/<owner>/webphoto-ml` (amd64 and arm64) through GitHub Actions. On a
 server that can't build images (no git or buildx), replace each service's
 `build:` line with `image: ghcr.io/<owner>/webphoto:latest` (and
 `…/webphoto-ml:latest`), then `docker compose pull && docker compose up -d`.
+The images are also rebuilt from scratch every Monday with the latest Debian and
+Node security fixes, so pull now and then even when the code hasn't changed.
 
 ### SMB/CIFS options
 

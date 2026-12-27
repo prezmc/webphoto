@@ -13,7 +13,7 @@
 // restart and admins can see (and lift) blocks under Admin → Security.
 import crypto from 'node:crypto';
 import { config } from './config.js';
-import rateLimit, { MemoryStore } from 'express-rate-limit';
+import { rateLimit, MemoryStore } from 'express-rate-limit';
 import { db, now, audit } from './db.js';
 import { secureFor } from './proxy.js';
 
