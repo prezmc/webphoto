@@ -17,6 +17,7 @@ import { foldersView } from './views/folders.js';
 import { filterBar, readFilters } from './components/filters.js';
 import { pickFiles, installDropZone, onUploaded } from './components/upload.js';
 import { onImportChange, dismissImport, watchNasImport } from './import-tracker.js';
+import { updateIndicator } from './updates.js';
 import { applyLook, updateThemeColor } from './themes.js';
 
 const root = document.getElementById('app');
@@ -198,6 +199,7 @@ function buildShell() {
     navItem('/backup', 'cloud', 'Backup'),
     navItem('/settings', 'sliders', 'Settings'),
     adminLink,
+    app.user.role === 'admin' ? updateIndicator(adminLink, () => navigate('/admin')) : null,
     app.user.role === 'admin' ? importIndicator() : null,
     meter);
 

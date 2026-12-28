@@ -43,11 +43,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Scheduled and manual runs have no head commit to take a date from.
+      # When the image was built, not when the commit was made: servers compare these
+      # to tell which build is newer (server/updates.js).
       - id: date
-        run: echo "built=${COMMIT_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" >> "$GITHUB_OUTPUT"
-        env:
-          COMMIT_DATE: ${{ github.event.head_commit.timestamp }}
+        run: echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - id: meta
         uses: docker/metadata-action@v6

@@ -3,6 +3,7 @@ import { get, post, patch, put, del } from '../api.js';
 import { computerImport, computerImportOptions, readExport } from '../components/takeout-upload.js';
 import { planImport } from '../takeout-plan.js';
 import { watchNasImport, onImportChange } from '../import-tracker.js';
+import { loadUpdate, checkUpdate, buildDate } from '../updates.js';
 import { THEMES } from '../themes.js';
 import { themePreview } from './settings.js';
 import { analyticsTab } from './analytics.js';
@@ -32,7 +33,7 @@ export async function adminView(ctx) {
   }
 
   async function overview() {
-    const s = await get('/api/admin/status');
+    const [s, u] = await Promise.all([get('/api/admin/status'), loadUpdate()]);
     const st = s.storage, c = s.cache;
     const dot = st.online ? (st.writable ? 'dot' : 'dot warn') : 'dot bad';
     const used = st.disk ? st.disk.total - st.disk.free : 0;
@@ -43,6 +44,7 @@ export async function adminView(ctx) {
     };
     const hitRate = (x) => (x.hits + x.misses ? `${Math.round((x.hits / (x.hits + x.misses)) * 100)}%` : '—');
     body.replaceChildren(h('div.stack', { style: { gap: '18px' } },
+      u.available ? updateCard(u) : null,
       h('div.stats',
         h('div.stat', h('div.k', 'Photos'), h('div.v', s.library.photos.toLocaleString()), h('div.muted.small', `${bytes(s.library.bytes)} · ${s.library.trashed} in trash`)),
         h('div.stat', h('div.k', 'Albums'), h('div.v', s.library.albums)),
@@ -83,7 +85,32 @@ export async function adminView(ctx) {
           h('span.k', 'Session length'), h('span', `${s.settings.sessionDays} days (sliding)`),
           h('span.k', 'Trash retention'), h('span', `${s.settings.trashDays} days`),
           h('span.k', 'Max upload'), h('span', `${s.settings.maxUploadMB} MB per file`))),
+      u.available ? null : updateCard(u),
     ));
+  }
+
+  function updateCard(u) {
+    const checkBtn = h('button.btn.sm', { onClick: async () => {
+      checkBtn.disabled = true;
+      try {
+        const r = await checkUpdate();
+        if (r.error) toastError(new Error(r.error)); else toast(r.available ? 'An update is available' : 'WebPhoto is up to date');
+        card.replaceWith(card = updateCard(r));
+      } catch (e) { toastError(e); checkBtn.disabled = false; }
+    } }, icon('refresh'), 'Check now');
+    const build = (b) => `Build ${b.commit} · ${buildDate(b.builtAt)}`;
+    const text = !u.enabled ? (u.reason === 'off' ? 'Update checks are switched off (UPDATE_CHECK=false).' : 'This copy runs from source, so there is no published image to compare it with.')
+      : u.available ? (u.rebuild ? 'The same version of WebPhoto, rebuilt with newer system security updates.' : 'A newer version of WebPhoto has been published.')
+        : u.latest ? 'This is the newest published build.' : u.error ? 'Couldn’t check for updates.' : 'Not checked yet.';
+    let card = h('section.card', { class: u.available ? 'update-card' : '' },
+      h('div.row', icon('download'), h('h3.grow', u.available ? 'Update available' : 'Updates'), u.enabled && !u.available && u.latest ? h('span.badge.ok', 'Up to date') : null),
+      h('p.muted', { style: { margin: 0 } }, text),
+      u.available ? h('div.kv', h('span.k', 'Running'), h('span', build(u.current)), h('span.k', 'Available'), h('span', build(u.latest))) : null,
+      u.available ? h('p', { style: { margin: 0 } }, 'To install it, pull the latest images and redeploy the containers. Back up the data volume first.') : null,
+      u.enabled ? h('div.row', { style: { flexWrap: 'wrap' } }, checkBtn,
+        u.changesUrl ? h('a.btn.sm', { href: u.changesUrl, target: '_blank', rel: 'noopener noreferrer' }, icon('link'), 'See what changed') : null,
+        h('span.muted.small', [u.checkedAt && `Last checked ${relTime(u.checkedAt)}`, u.error && u.error].filter(Boolean).join(' · '))) : null);
+    return card;
   }
 
   function themeCard(current) {

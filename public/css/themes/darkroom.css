@@ -73,6 +73,7 @@
 }
 [data-look='darkroom'] .nav-sep { width: 28px; margin: 8px auto; background: var(--hair); }
 [data-look='darkroom'] .storage-meter, [data-look='darkroom'] .import-pill { display: none; }
+[data-look='darkroom'] .nav-dot { position: absolute; top: 9px; right: 9px; }
 
 [data-look='darkroom'] .topbar { padding: 0 24px; }
 [data-look='darkroom'] .search { height: 40px; max-width: 520px; border-radius: 999px; background: var(--surface-2); padding: 0 14px; }

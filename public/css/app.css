@@ -147,7 +147,9 @@ textarea.input { height: auto; min-height: 84px; padding: 10px 14px; resize: ver
 .storage-meter .bar > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: 99px; }
 .import-pill { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius); background: var(--accent-soft); color: var(--text); font-size: 12px; cursor: pointer; }
 .import-pill.done { background: var(--surface-2); }
-.import-pill:not(.hidden) + .storage-meter { margin-top: 8px; }
+.import-pill:not(.hidden) ~ .import-pill, .import-pill:not(.hidden) ~ .storage-meter { margin-top: 8px; }
+.nav-dot { width: 8px; height: 8px; margin-left: auto; border-radius: 50%; flex: none; background: var(--accent); }
+.update-card { display: flex; flex-direction: column; gap: 12px; border-color: var(--accent); }
 .import-pill > .spinner { width: 16px; height: 16px; flex: none; }
 .import-pill > svg.icon { width: 16px; height: 16px; flex: none; color: var(--accent); }
 .import-pill .ip-body { flex: 1; min-width: 0; }

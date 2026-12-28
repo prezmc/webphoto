@@ -21,6 +21,7 @@ import { videoCacheStats } from '../video.js';
 import { tools } from '../media.js';
 import { resolveSafe } from '../storage.js';
 import fsp from 'node:fs/promises';
+import { updateStatus, checkForUpdate } from '../updates.js';
 import { smartStatus, rebuildIndex } from '../smart.js';
 import { proxyStatus, setTrustedProxies, secureFor } from '../proxy.js';
 
@@ -47,6 +48,9 @@ r.get('/status', async (req, res) => {
     settings: { maxUploadMB: config.maxUploadBytes / 1048576, trashDays: config.trashDays, sessionDays: config.sessionDays, cookieSecure: secureFor(req), cookieSecureForced: config.cookieSecure, defaultTheme: defaultTheme() },
   });
 });
+
+r.get('/update', (_req, res) => res.json({ update: updateStatus() }));
+r.post('/update/check', async (_req, res) => res.json({ update: await checkForUpdate() }));
 
 // XMP sidecars next to originals: 'off' | 'managed' | 'all'.
 r.put('/xmp', (req, res) => {

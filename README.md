@@ -88,6 +88,12 @@ server that can't build images (no git or buildx), replace each service's
 The images are also rebuilt from scratch every Monday with the latest Debian and
 Node security fixes, so pull now and then even when the code hasn't changed.
 
+**Update notices.** When a newer image has been published, administrators see
+"Update available" in the sidebar and in **Admin → Overview**. WebPhoto asks the
+image registry twice a day which build is newest, sends nothing about your server
+or library, and never installs anything itself. Set `UPDATE_CHECK=false` to turn it
+off. If you publish your own fork, set `UPDATE_IMAGE=<owner>/webphoto`.
+
 ### SMB/CIFS options
 
 **Already mounted by your platform?** (for example a hosting panel's built-in
@@ -176,6 +182,7 @@ All settings are environment variables; see `.env.example`.
 | `RENDER_CONCURRENCY` | CPU count (≤ 8) | Parallel renders |
 | `MAX_UPLOAD_MB` | `2048` | Per-file upload limit |
 | `VIDEO_CACHE_MB` | `10240` | Space for H.264 copies of videos browsers can't play, and for the location-free copies visitors to shared albums get |
+| `UPDATE_CHECK` / `UPDATE_IMAGE` | `true` / `prezmc/webphoto` | Tell administrators when a newer image has been published, and which `ghcr.io` image to look at |
 | `FACES` | `true` | Face grouping (needs the ML service) |
 | `MAP_TILE_URL` / `MAP_ATTRIBUTION` | OpenStreetMap | Tile server for the Places map |
 | `TRASH_DAYS` | `30` | Auto-purge of trashed photos |

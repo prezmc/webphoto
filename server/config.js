@@ -22,6 +22,12 @@ export const config = {
   // Set at image build time, so you can tell which build a server is running.
   commit: (env.WEBPHOTO_COMMIT || 'dev').slice(0, 7),
   builtAt: env.WEBPHOTO_BUILD_DATE || null,
+  // Tell admins when a newer image is published (see updates.js). Asks the registry twice a day.
+  updateCheck: env.UPDATE_CHECK !== 'false',
+  updateImage: env.UPDATE_IMAGE || 'prezmc/webphoto',
+  updateRepo: env.UPDATE_IMAGE ? '' : 'prezmc/webphoto',
+  updateRegistry: (env.UPDATE_REGISTRY || 'https://ghcr.io').replace(/\/+$/, ''),
+  updateFirstDelayMs: 20000,
   port: num(env.PORT, 8080),
   host: env.HOST || '0.0.0.0',
 

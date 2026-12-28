@@ -34,6 +34,7 @@ services:
       MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-2048}"
       VIDEO_CACHE_MB: "${VIDEO_CACHE_MB:-10240}"
       FACES: "${FACES:-true}"
+      UPDATE_CHECK: "${UPDATE_CHECK:-true}"
       MAP_TILE_URL: "${MAP_TILE_URL:-}"
       MAP_ATTRIBUTION: "${MAP_ATTRIBUTION:-}"
     volumes:

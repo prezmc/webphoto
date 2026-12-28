@@ -27,6 +27,7 @@ import duplicateRoutes from './routes/duplicates.js';
 import tagRoutes from './routes/tags.js';
 import keyRoutes from './routes/keys.js';
 import analyticsRoutes from './routes/analytics.js';
+import { startUpdateChecks } from './updates.js';
 import { rollupAnalytics, flushAnalytics } from './analytics.js';
 import { startSidecarWriter } from './xmp.js';
 import { startHasher } from './duplicates.js';
@@ -169,6 +170,7 @@ startWatchers();
 startPrewarm();
 startHasher();
 startSidecarWriter();
+startUpdateChecks();
 nudgeGeocoder(5000);
 try { pairExisting(); } catch (e) { console.warn('[live]', e.message); }
 setInterval(maintenance, 3600000).unref();
