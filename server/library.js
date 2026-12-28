@@ -163,8 +163,12 @@ export async function sendOriginal(res, photo, abs = resolveSafe(photo.rel_path)
     'Content-Disposition': contentDisposition(photo.filename),
     'Cache-Control': 'private, no-store',
   });
+  if (res.destroyed) return; // gone already
   await new Promise((resolve, reject) => {
-    fs.createReadStream(abs).on('error', reject).pipe(res).on('finish', resolve).on('error', reject);
+    const file = fs.createReadStream(abs).on('error', reject);
+    // A cancelled download closes the response without finishing it: close the file too.
+    res.on('close', () => { file.destroy(); resolve(); });
+    file.pipe(res).on('finish', resolve).on('error', reject);
   });
 }
 
@@ -202,11 +206,13 @@ const zipEntryName = (n) => (String(n).split(/[\\/]/).pop() || 'file').replace(/
 
 /** clean: { stripLocation } for people other than the owner (see sendCleanOriginal); without it, the original files. */
 export async function sendZip(res, photos, zipName, { clean = null } = {}) {
+  if (res.destroyed) return; // gone already
   res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': contentDisposition(zipName), 'Cache-Control': 'no-store' });
   const zip = new ZipArchive({ store: true });
   zip.on('warning', () => {});
   zip.on('error', () => res.destroy());
   zip.pipe(res);
+  const add = zipAdder(res, zip);
   const used = new Set();
   const unique = (filename) => {
     let name = zipEntryName(filename);
@@ -215,44 +221,57 @@ export async function sendZip(res, photos, zipName, { clean = null } = {}) {
     used.add(name.toLowerCase());
     return name;
   };
-  if (clean) return sendCleanZip(res, zip, photos, unique, clean);
+  if (clean) return sendCleanZip(add, photos, unique, clean);
   for (const p of photos) {
+    if (add.gone) return;
     const name = unique(p.filename);
-    try {
-      const abs = resolveSafe(p.rel_path);
-      await fsp.access(abs);
-      zip.file(abs, { name });
-    } catch {}
+    let file, stats;
+    try { file = resolveSafe(p.rel_path); stats = await fsp.stat(file); } catch { continue; }
+    await add({ file, stats }, name);
   }
-  await zip.finalize();
+  await add.finish();
+}
+
+/**
+ * Adds entries to a zip one at a time. When the visitor cancels, it closes the file being
+ * read (the zip library leaves it open) and stops: check `gone` between entries.
+ */
+function zipAdder(res, zip) {
+  let open = null;
+  const closed = new Promise((r) => res.once('close', () => { add.gone = true; open?.destroy(); zip.abort(); r(); }));
+  async function add({ file, stats, buf }, name) {
+    if (add.gone) return;
+    const done = new Promise((r) => zip.once('entry', r));
+    if (file) open = fs.createReadStream(file).on('error', () => res.destroy());
+    zip.append(file ? open : buf, { name, stats });
+    await Promise.race([done, closed]);
+  }
+  add.gone = false;
+  add.finish = () => (add.gone ? undefined : Promise.race([zip.finalize(), closed]));
+  return add;
 }
 
 /** One photo at a time (the next is prepared while one is sent), so a big album never sits in memory. */
-async function sendCleanZip(res, zip, photos, unique, { stripLocation }) {
-  let gone = false;
-  const closed = new Promise((r) => res.once('close', () => { gone = true; r(); }));
+async function sendCleanZip(add, photos, unique, { stripLocation }) {
   const prepare = (p) => p && zipQueue(async () => {
-    if (gone) return null;
+    if (add.gone) return null;
     try {
       const c = await cleanCopy(p, stripLocation);
-      if (c.file) await fsp.access(c.file);
+      if (c.file) c.stats = await fsp.stat(c.file);
       return c;
     } catch (e) { console.warn(`[zip] left out ${p.id}: ${e.message}`); return null; }
   });
   const missing = [];
   let next = prepare(photos[0]);
-  for (let i = 0; i < photos.length && !gone; i++) {
+  for (let i = 0; i < photos.length && !add.gone; i++) {
     const c = await next;
     next = prepare(photos[i + 1]);
-    if (gone) break;
+    if (add.gone) break;
     if (!c) { missing.push(photos[i].filename); continue; }
-    const done = new Promise((r) => zip.once('entry', r));
-    if (c.file) zip.file(c.file, { name: unique(c.name) }); else zip.append(c.buf, { name: unique(c.name) });
-    await Promise.race([done, closed]);
+    await add(c, unique(c.name));
   }
-  if (gone) { zip.abort(); return; }
-  if (missing.length) zip.append(`These files could not be included:\n\n${missing.join('\n')}\n`, { name: unique('Not included.txt') });
-  await zip.finalize();
+  if (missing.length) await add({ buf: `These files could not be included:\n\n${missing.join('\n')}\n` }, unique('Not included.txt'));
+  await add.finish();
 }
 
 /** Permanently remove photos (DB rows, cache, and NAS files we manage). */
